@@ -8,8 +8,8 @@ of its own. You pose it, skin it and draw it in your own three.js scene, frame b
 ## Rig playground
 
 Run `bun run dev` and open `/rig.html`. Add figures with **+** and select them with their chips or
-by clicking a figure. Drag the canvas to orbit. Choose a voice, pitch, size, wireframe or nerve
-look, mouth opening and pose for each figure (a hanging arm is drawn held just clear of the
+by clicking a figure. Drag the canvas to orbit. Choose a voice, pitch, size, wireframe, nerve or
+muscles look, mouth opening and pose for each figure (a hanging arm is drawn held just clear of the
 thigh, whatever its sliders say: see Hanging arms below). Type in the chat bar and press
 **Enter** to speak.
 Spoken words appear at the speaker's lips and fly away, even with the controls hidden.
@@ -41,6 +41,7 @@ and radius and average the wireframe strength with the nerve glow.
 | `src/rig/head.ts` | `wearHead`: the head's skin grown from the neck, the head's lines on the head bone, the face moving |
 | `src/rig/motion.ts` | `Motion`: a clip from another tool (Mixamo's FBX, BVH, glTF) carried over onto the rig |
 | `src/rig/walk.ts` | `walkFrame`: a walk and a jog made from curves, as a pose for any moment |
+| `src/rig/muscles.ts` | `MuscleSystem`: 30 surface muscles as beams under the skin, lighting as they work |
 | `src/rig/view.ts` | the wireframe in CHIMERA's blue (and heat and weights views for finding faults) |
 | `src/rig/body.rig.bin` | the mesh, skeleton and weights (generated: `bun tools/rig/gen-body.ts`, never edited) |
 | `src/rig/playground.ts`, `rig.html` | the dev playground (not in the app's build) |
@@ -102,6 +103,20 @@ const { pose: p, speedCmPerSec } = walkFrame(seconds, "walk", armOut); // or "jo
 rig.pose(p);                                          // on the spot: move the figure by the speed yourself
 ```
 
+Or draw its muscles under the skin (dim the wireframe to see them: the playground sets
+`view.look` to a twentieth of `CHIMERA_LOOK`'s line and edge):
+
+```ts
+import { MuscleSystem } from "./src/rig/muscles.ts";
+const muscles = new MuscleSystem(rig);                // it leaves the rig at anatomical zero
+scene.add(muscles.group);                             // under the same parent as the view
+// every frame, after rig.pose(…) and rig.skin(skinned)
+muscles.update(dt, loads);                            // loads: walkFrame(…).loads while it walks, else leave out
+muscles.draw(skinned);                                // or view.posed, to follow the face too
+muscles.resize(width, height);                        // on resize: line widths are in px
+muscles.dispose();
+```
+
 `artic` and `tele` come from wherever the voice runs: the live worklet's telemetry messages
 (`VoiceModel.articFromArray(msg.t.artic)`), or a recording replayed with `TeleTrack`
 (`chimera render notes … --tele voice.tele`, `src/show/tele.ts`). Without a voice, pass an
@@ -134,6 +149,17 @@ is fitted to the model once.
   by `armOut` and a little more, as the hips come towards the passing hand) and the neck keeps
   the head level. The walk is 0.96 cycles a second at 138 cm/s, the jog 1.42 at 255. The curves
   aren't fitted to measured data, and nothing plants the feet.
+- **Muscles** (`MuscleSystem`): 15 a side (pectoralis, rectus abdominis, oblique, latissimus,
+  trapezius; deltoid, biceps, triceps, the forearm's flexors; gluteus, quadriceps, hamstring,
+  adductor, gastrocnemius, tibialis), each a bundle of fibres with three rings round its belly,
+  drawn with the app's beams. A muscle works (0 to 1) by how much shorter its line between
+  points fixed to the skeleton is than when standing, or by a load the caller gives (the gait's:
+  a leg carrying the body's weight works without shortening), rising in about 45 ms and falling
+  in about 130; working, it goes from blue through amber to red and its belly thickens by a
+  third. Its drawing is laid under the rest mesh's skin once, sunk wherever it would come
+  within 0.6 cm of it, and each point of its belly is then carried by the triangle of skin over
+  it, its two ends by their bones. Anchors, sizes and the gait's timings are hand-set: a
+  picture of muscles, not a model of their forces. The skin isn't swollen over them.
 - **Skinning:** optimised centres of rotation (Le & Hodgins 2016), on the CPU: no candy-wrapper
   twist, no bulge. Plain linear blending is there too (what other tools do).
 - **Head:** a quad grid grown from the neck's rim over the head's own surface (`skinAt`), closed
@@ -195,12 +221,13 @@ rest joint `rig.H[i]`, and after `pose` its turn from rest `rig.S[i]` and joint 
 
 - `bun test tests/rig.test.ts` (part of `bun run test`): the mesh's open edges, skinning at rest,
   anatomical zero, the hanging arms clear of the thighs (standing, walking and jogging), the gaits
-  repeating, the lips' cut lying on the drawn lips (shut; open narrow and wide, the head turned),
-  weights summing to 1, the face's motion staying off the crown and the rim, the head following
-  its parent's transform; and motion: bone names across tools, every preset written as a BVH (from
-  a standing and a T-pose reference, turned, in other units) and read back to within 0.1 cm and
-  the hands to 0.5°, the hips' height, a skeleton without toes, a one-frame clip, seeking, and the
-  source moved by its parent.
+  repeating, the muscles working with the pose and the gait's loads and lying under the skin, the
+  lips' cut lying on the drawn lips (shut; open narrow and wide, the head turned), weights summing
+  to 1, the face's motion staying off the crown and the rim, the head following its parent's
+  transform; and motion: bone names across tools, every preset written as a BVH (from a standing
+  and a T-pose reference, turned, in other units) and read back to within 0.1 cm and the hands to
+  0.5°, the hips' height, a skeleton without toes, a one-frame clip, seeking, and the source moved
+  by its parent.
 - `/rig.html`: look at it. A metric isn't the picture.
 
 ## The nerve x-ray

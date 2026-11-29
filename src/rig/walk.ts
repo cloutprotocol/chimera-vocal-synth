@@ -10,12 +10,15 @@
  * by `speedCmPerSec` yourself. Nothing plants the feet.
  */
 import { pose, type Arm, type Leg, type Pose } from "./pose.ts";
+import type { MuscleLoads } from "./muscles.ts";
 
 export type GaitStyle = "walk" | "jog";
 export const GAIT_STYLES: readonly GaitStyle[] = ["walk", "jog"];
 
 export interface WalkFrame {
   pose: Pose;
+  /** how hard the gait works each muscle now (muscles.ts, `update`) */
+  loads: MuscleLoads;
   /** where in the cycle, 0 to 1 (0: the right heel strikes, 0.5: the left) */
   phase: number;
   /** the ground speed this gait covers (body cm/s), for moving the figure or a floor under it */
@@ -106,12 +109,14 @@ interface GaitConfig {
   elbowAmp: number;
   /** the legs' lean towards the midline (degrees, negative: in) */
   stepIn: number;
+  /** how hard the gait works the muscles, against a jog's 1 */
+  effort: number;
   jog: boolean;
 }
 
 const CONFIGS: Record<GaitStyle, GaitConfig> = {
-  walk: { hz: 0.96, speed: 138, bob: 2.8, drop: -2.4, sway: 1.84, pelvisYaw: 6.4, pelvisList: 3, leanFwd: 4.5, chestTwist: 12.5, armSwing: 26, elbowBase: 16, elbowAmp: 14, stepIn: -1.5, jog: false },
-  jog: { hz: 1.42, speed: 255, bob: 6.2, drop: -5.8, sway: 1.68, pelvisYaw: 8.1, pelvisList: 3.45, leanFwd: 11.5, chestTwist: 18, armSwing: 46, elbowBase: 76, elbowAmp: 20, stepIn: -2.2, jog: true },
+  walk: { hz: 0.96, speed: 138, bob: 2.8, drop: -2.4, sway: 1.84, pelvisYaw: 6.4, pelvisList: 3, leanFwd: 4.5, chestTwist: 12.5, armSwing: 26, elbowBase: 16, elbowAmp: 14, stepIn: -1.5, effort: 0.78, jog: false },
+  jog: { hz: 1.42, speed: 255, bob: 6.2, drop: -5.8, sway: 1.68, pelvisYaw: 8.1, pelvisList: 3.45, leanFwd: 11.5, chestTwist: 18, armSwing: 46, elbowBase: 76, elbowAmp: 20, stepIn: -2.2, effort: 1, jog: true },
 };
 
 /**
@@ -170,7 +175,31 @@ export function walkFrame(seconds: number, style: GaitStyle, armOut: number): Wa
   const spineBend = -0.82 * pelvisLean;
   const spineFlex = cfg.leanFwd + (cfg.jog ? 2.5 : 1.0) * Math.cos(bobPhase);
 
+  // each muscle's work through its side's cycle (`u`: its leg's, `opp`: the other leg's, which
+  // its arm swings with): the quadriceps and gluteus as the foot takes the weight, the calf at
+  // push-off, the hamstring as the leg swings to a stop, the shoulder and arm with the swing
+  const e = cfg.effort, loads: MuscleLoads = {};
+  for (const [side, u, opp] of [["R", uR, uL], ["L", uL, uR]] as const) {
+    const fwd = Math.max(0, Math.cos(2 * Math.PI * opp)), back = Math.max(0, -Math.cos(2 * Math.PI * opp));
+    loads[`quadriceps.${side}`] = e * (0.92 * pulse(u, 0.08, 0.2) + 0.35 * pulse(u, 0.78, 0.18));
+    loads[`gluteus.${side}`] = e * (0.95 * pulse(u, 0.08, 0.24) + 0.52 * pulse(u, 0.42, 0.2));
+    loads[`gastrocnemius.${side}`] = e * pulse(u, 0.44, 0.2);
+    loads[`tibialis.${side}`] = e * (0.72 * pulse(u, 0.96, 0.16) + 0.55 * pulse(u, 0.72, 0.18));
+    loads[`hamstring.${side}`] = e * (0.85 * pulse(u, 0.88, 0.18) + 0.48 * pulse(u, 0.52, 0.18));
+    loads[`adductor.${side}`] = e * (0.58 * pulse(u, 0.22, 0.22) + 0.35 * pulse(u, 0.62, 0.16));
+    loads[`deltoid.${side}`] = e * (0.48 * fwd + 0.22 * back);
+    loads[`biceps.${side}`] = e * (cfg.jog ? 0.62 * fwd + 0.25 : 0.38 * fwd);
+    loads[`triceps.${side}`] = e * 0.44 * back;
+    loads[`pectoralis.${side}`] = e * 0.36 * fwd;
+    loads[`latissimus.${side}`] = e * (0.42 * back + 0.2 * pulse(u, 0.12, 0.2));
+    loads[`oblique.${side}`] = e * (0.62 * pulse(u, 0.25, 0.25) + 0.25);
+    loads[`rectusAbdominis.${side}`] = e * (0.34 + 0.26 * Math.abs(Math.sin(bobPhase)));
+    loads[`trapezius.${side}`] = e * (0.22 + 0.22 * fwd);
+    loads[`forearmFlexor.${side}`] = e * (cfg.jog ? 0.42 : 0.18 * fwd);
+  }
+
   return {
+    loads,
     pose: pose({
       body: { tip: cfg.leanFwd * 0.45, lean: pelvisLean, turn: pelvisTurn, y: bob, z: swayZ },
       spine: { flex: spineFlex, bend: spineBend, twist: spineTwist },

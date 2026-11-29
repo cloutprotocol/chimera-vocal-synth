@@ -11,6 +11,7 @@ import type { Pose } from "../src/rig/pose.ts";
 import { arm, armsOut, leg, neutral, pose, PRESETS, RANGE, serializePose } from "../src/rig/pose.ts";
 import { aimNeck } from "../src/rig/aimNeck.ts";
 import { GAIT_STYLES, walkFrame } from "../src/rig/walk.ts";
+import { MuscleSystem } from "../src/rig/muscles.ts";
 
 test("copy pose round-trips presets and arbitrary joint angles", () => {
   let seed = 13;
@@ -641,6 +642,105 @@ describe("motion from other tools", () => {
     motion.pose(0.5);
     expect(jointsApart(dst, still, false).cm).toBeLessThan(0.01);
   });
+});
+
+describe("the muscles", () => {
+  test("a muscle works as the pose shortens it or as the gait loads it, and none works standing (their rest lengths were the A pose's: standing, the pectorals read a third contracted, and lit)", () => {
+    const rig = loadRig(), ms = new MuscleSystem(rig), skinned = new Float32Array(3 * rig.n);
+    expect(ms.muscles.length).toBe(30);
+    rig.pose(neutral());
+    ms.update(0);
+    for (const m of ms.muscles) expect([m.name, m.activation < 0.02]).toEqual([m.name, true]);
+    rig.pose(PRESETS["flex biceps"]);
+    ms.update(0);
+    expect(ms.byName.get("biceps.R")!.activation).toBeGreaterThan(0.5);
+    expect(ms.byName.get("biceps.L")!.activation).toBeGreaterThan(0.5);
+    expect(ms.byName.get("triceps.R")!.activation).toBeLessThan(0.1);
+    // the calf at push-off, by the gait's load: the pose alone doesn't shorten it
+    const step = walkFrame(0.44 / 0.96, "walk", 5);
+    rig.pose(step.pose);
+    ms.update(0);
+    expect(ms.byName.get("gastrocnemius.R")!.activation).toBeLessThan(0.3);
+    ms.update(0, step.loads);
+    expect(ms.byName.get("gastrocnemius.R")!.activation).toBeGreaterThan(0.6);
+    expect(ms.byName.get("gastrocnemius.L")!.activation).toBeLessThan(0.3);
+    // it comes on in a muscle's time, not at once
+    rig.pose(neutral());
+    ms.update(0);
+    rig.pose(PRESETS["flex biceps"]);
+    ms.update(1 / 60);
+    const soon = ms.byName.get("biceps.R")!.activation;
+    expect(soon).toBeGreaterThan(0.1);
+    expect(soon).toBeLessThan(0.5);
+    // drawing needs no GPU
+    rig.skin(skinned);
+    ms.draw(skinned);
+    ms.dispose();
+  });
+
+  test("every line of every muscle stays under the skin: standing, walking and jogging however hard it works, and in every preset as the pose works it (drawn from the skeleton alone, the pectorals stood 3.8 cm out of the standing body; carried by the skin's bones, blended, a jogging arm's triceps stood 0.8 cm out; carried by the skin to its very end, the biceps stood 1.3 cm out of a bent elbow's crook)", () => {
+    const rig = loadRig(), ms = new MuscleSystem(rig), P = new Float32Array(3 * rig.n);
+    const clear = M.armClearance(rig);
+    const tri = new THREE.Triangle(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), on = new THREE.Vector3();
+    // a ray this way from a point inside the body leaves it once more than it enters it (a
+    // limb pressed into the trunk is inside both); nearly straight down, it can't leave by
+    // the neck's open rim, and only the triangles over or under the muscle can meet it
+    const dx = 0.03, dy = -1, dz = 0.02;
+    /** how far (cm) the muscle's lines come out of the skin at P, at most */
+    const out = (m: (typeof ms.muscles)[number]): number => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < m.spec.fibres + 3; i++) {
+        const line = ms.line(m, i, P);
+        for (let k = 0; k < line.n; k++) pts.push(at(line.a, k));
+      }
+      const box = new THREE.Box3().setFromPoints(pts).expandByScalar(8);
+      const tris: number[] = [];
+      for (let f = 0; f < rig.nq; f++) {
+        const q = rig.quads.subarray(4 * f, 4 * f + 4);
+        const x = P[3 * q[0]], z = P[3 * q[0] + 2];
+        if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) continue;
+        tris.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+      }
+      let worst = 0;
+      for (const p of pts) {
+        let wind = 0, near = Infinity;
+        for (let t = 0; t < tris.length; t += 3) {
+          tri.set(a.fromArray(P, 3 * tris[t]), b.fromArray(P, 3 * tris[t + 1]), c.fromArray(P, 3 * tris[t + 2]));
+          near = Math.min(near, tri.closestPointToPoint(p, on).distanceTo(p));
+          // Möller and Trumbore's ray and triangle test
+          const e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z, e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+          const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+          const det = e1x * px + e1y * py + e1z * pz;
+          if (Math.abs(det) < 1e-12) continue;
+          const tx = p.x - a.x, ty = p.y - a.y, tz = p.z - a.z, u = (tx * px + ty * py + tz * pz) / det;
+          if (u < 0 || u > 1) continue;
+          const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (dx * qx + dy * qy + dz * qz) / det;
+          if (v < 0 || u + v > 1 || (e2x * qx + e2y * qy + e2z * qz) / det <= 1e-6) continue;
+          // leaving through it: the ray goes the way the triangle faces
+          wind += (e1y * e2z - e1z * e2y) * dx + (e1z * e2x - e1x * e2z) * dy + (e1x * e2y - e1y * e2x) * dz > 0 ? 1 : -1;
+        }
+        if (wind < 1) worst = Math.max(worst, near);
+      }
+      return worst;
+    };
+    const check = (name: string, p: Pose, work: number | null, limit: number) => {
+      rig.pose(p);
+      rig.skin(P);
+      ms.update(0);
+      for (const m of ms.muscles) {
+        if (work !== null) m.activation = work;
+        expect([name, m.name, out(m) < limit]).toEqual([name, m.name, true]);
+      }
+    };
+    // standing and through each gait, every muscle fully worked (its thickest)
+    check("standing", armsOut(neutral(), clear), 1, 0.2);
+    for (const style of GAIT_STYLES) {
+      for (let f = 0; f < 6; f++) check(`${style} ${f}`, walkFrame(f / 6 / (style === "walk" ? 0.96 : 1.42), style, clear).pose, 1, 0.2);
+    }
+    // the presets: joints at their limits, limbs folded on themselves
+    for (const [name, p] of Object.entries(PRESETS)) check(name, p, null, 0.25);
+    ms.dispose();
+  }, 30000);
 });
 
 describe("the nerve x-ray", () => {
