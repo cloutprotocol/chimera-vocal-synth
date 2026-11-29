@@ -4,7 +4,7 @@
  * angle through the cycle (heel strike, the knee giving as the weight comes on, push-off, the
  * knee lifting the foot through the swing), the other leg half a cycle behind; the pelvis lists,
  * turns and sways over the standing foot, the chest turns against it, the arms swing against the
- * legs and the neck keeps the head level and facing ahead.
+ * legs and the neck takes back most of the trunk's lean and turn, so the head faces ahead.
  *
  * The curves are hand-set, not fitted to measured data. The figure walks on the spot: move it
  * by `speedCmPerSec` yourself. Nothing plants the feet.
@@ -130,9 +130,9 @@ export function walkFrame(seconds: number, style: GaitStyle, armOut: number): Wa
   const uR = phase;
   const uL = (phase + 0.5) % 1;
   const tau = 2 * Math.PI * phase;
-  // more than a hanging arm needs: the hips sway and list towards the hand as it passes (and a
-  // jog's bent arm brings the hand by nearer the hip)
-  const armClear = armOut + (cfg.jog ? 8 : 4);
+  // more than a hanging arm needs: the hips sway and list towards the hand as it passes (without
+  // it a walking hand went 0.6 cm into the thigh)
+  const armClear = armOut + 4;
 
   const evalLeg = (u: number): Leg => {
     const flex = samplePeriodic(cfg.jog ? JOG_HIP : WALK_HIP, u);
@@ -203,8 +203,9 @@ export function walkFrame(seconds: number, style: GaitStyle, armOut: number): Wa
     pose: pose({
       body: { tip: cfg.leanFwd * 0.45, lean: pelvisLean, turn: pelvisTurn, y: bob, z: swayZ },
       spine: { flex: spineFlex, bend: spineBend, twist: spineTwist },
-      // the neck takes back most of what the trunk does, so the head stays level and faces ahead
-      neck: { flex: -0.45 * spineFlex, bend: -0.55 * (pelvisLean + spineBend), twist: -0.65 * (pelvisTurn + spineTwist) },
+      // the neck takes back most of what the trunk does, so the head faces ahead (taking back
+      // under half of the lean, a jog's head looked 12 degrees down)
+      neck: { flex: -0.8 * (cfg.leanFwd * 0.45 + spineFlex), bend: -0.55 * (pelvisLean + spineBend), twist: -0.65 * (pelvisTurn + spineTwist) },
       arms: { R: evalArm(uL), L: evalArm(uR) },
       legs: { R: evalLeg(uR), L: evalLeg(uL) },
     }),

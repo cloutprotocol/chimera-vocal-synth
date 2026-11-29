@@ -492,11 +492,13 @@ export function vertexNormals(rig: Rig, P: Float32Array<ArrayBufferLike>, out: F
  * How far out to the side (degrees) the hanging arms have to be held for the forearms and hands
  * to clear the trunk and thighs. At anatomical zero they don't: a hand hangs 3 cm inside the
  * thigh. The rig is posed to find it (and left standing with its arms that far out): the angle is
- * halved until every forearm and hand vertex is `gap` cm or more in front of the body's skin
+ * halved until every forearm and hand vertex is 1 cm or more in front of the body's skin
  * nearest it (a hand just touching the thigh reads as one sunk into it, in lines you can see
- * through). Measured, not a constant, so it holds if the mesh is regenerated.
+ * through). Measured, not a constant, so it holds if the mesh is regenerated. The legs are
+ * standing: it doesn't clear a thigh brought to the hand.
  */
-export function armClearance(rig: Rig, gap = 1): number {
+export function armClearance(rig: Rig): number {
+  const gap = 1;
   const INF = rig.INF;
   const arm: number[][] = [[], []], body: number[][] = [[], []];
   for (let i = 0; i < rig.bodyVertices; i++) {

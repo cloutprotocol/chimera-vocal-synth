@@ -10,7 +10,7 @@ of its own. You pose it, skin it and draw it in your own three.js scene, frame b
 Run `bun run dev` and open `/rig.html`. Add figures with **+** and select them with their chips or
 by clicking a figure. Drag the canvas to orbit. Choose a voice, pitch, size, wireframe, nerve or
 muscles look, mouth opening and pose for each figure (a hanging arm is drawn held just clear of the
-thigh, whatever its sliders say: see Hanging arms below). Type in the chat bar and press
+standing body: see Hanging arms below). Type in the chat bar and press
 **Enter** to speak.
 Spoken words appear at the speaker's lips and fly away, even with the controls hidden.
 **↑** in the empty bar recalls the last line. The selected figure speaks at its pitch, turning
@@ -140,14 +140,16 @@ is fitted to the model once.
 - **Hanging arms:** at anatomical zero a hand hangs 3 cm inside the thigh. `armClearance(rig)`
   measures how far out the arms have to be held for the forearms and hands to clear the body by
   1 cm (5.3° on this mesh), and `armsOut(pose, degrees)` holds an arm that hangs at the side that
-  far out: one already further out, raised, or across the body is left as it is. `pose` itself
-  is unchanged (0° is still anatomical zero). The playground draws its slider poses through
-  `armsOut`; a clip's arms aren't cleared.
+  far out: one already further out, raised, or lifted across the body is left as it is. `pose`
+  itself is unchanged (0° is still anatomical zero). The playground draws its slider poses
+  through `armsOut`. The measure is against the standing legs and a straight arm: a thigh
+  brought to the hand (the side splits), a forearm turned in to the trunk, and a clip's arms
+  aren't cleared.
 - **Walk and jog** (`walkFrame`): each leg follows hand-set curves of hip, knee, ankle and toe
   angle through a cycle, the other leg half a cycle behind; the pelvis lists, turns and sways
   over the standing foot, the chest turns against it, the arms swing against the legs (held out
-  by `armOut` and a little more, as the hips come towards the passing hand) and the neck keeps
-  the head level. The walk is 0.96 cycles a second at 138 cm/s, the jog 1.42 at 255. The curves
+  by `armOut` and a little more, as the hips come towards the passing hand) and the neck takes
+  back most of the trunk's lean and turn. The walk is 0.96 cycles a second at 138 cm/s, the jog 1.42 at 255. The curves
   aren't fitted to measured data, and nothing plants the feet.
 - **Muscles** (`MuscleSystem`): 15 a side (pectoralis, rectus abdominis, oblique, latissimus,
   trapezius; deltoid, biceps, triceps, the forearm's flexors; gluteus, quadriceps, hamstring,
@@ -159,7 +161,8 @@ is fitted to the model once.
   third. Its drawing is laid under the rest mesh's skin once, sunk wherever it would come
   within 0.6 cm of it, and each point of its belly is then carried by the triangle of skin over
   it, its two ends by their bones. Anchors, sizes and the gait's timings are hand-set: a
-  picture of muscles, not a model of their forces. The skin isn't swollen over them.
+  picture of muscles, not a model of their forces. They are drawn through the body, the far
+  side's as bright as the near side's, and the skin isn't swollen over them.
 - **Skinning:** optimised centres of rotation (Le & Hodgins 2016), on the CPU: no candy-wrapper
   twist, no bulge. Plain linear blending is there too (what other tools do).
 - **Head:** a quad grid grown from the neck's rim over the head's own surface (`skinAt`), closed

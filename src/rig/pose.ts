@@ -117,15 +117,18 @@ export function pose(p: DeepPartial<Pose> & { bothArms?: Partial<Arm>; bothLegs?
  * `p` with each arm that hangs at the side held at least `deg` out from it: a body's own
  * clearance (rig.ts, `armClearance`), so the hands don't hang inside the hips. An arm already
  * further out keeps its place, and what it has forward or back is kept. An arm that doesn't hang
- * there is left alone: one raised (all of `deg` up to 30 degrees, none of it by 45), or held
- * in front of the body or behind it (all of it out to 60 degrees round, none by 90: held out
- * regardless, an arm across the chest was carried 21 cm off it).
+ * there is left alone: one raised (all of `deg` up to 30 degrees, none of it by 45), or one
+ * lifted in front of the body or behind it (none of it once the arm is 20 degrees up and 90
+ * round: held out regardless, the arm "twist & look" holds across the chest was carried 20 cm
+ * off it). Under 10 degrees up
+ * an arm hangs at the side whichever way `plane` points, and is held out (gated on `plane`
+ * alone, an arm let down from "arms forward" hung 3 cm inside the thigh).
  */
 export function armsOut(p: Pose, deg: number): Pose {
   const part = (x: number) => Math.max(0, Math.min(1, x));
   const held = (a: Arm): Arm => {
     const t = (a.plane * Math.PI) / 180, out = a.raise * Math.cos(t), swing = a.raise * Math.sin(t);
-    const need = deg * part((45 - a.raise) / 15) * part((90 - Math.abs(a.plane)) / 30);
+    const need = deg * part((45 - a.raise) / 15) * (1 - part((Math.abs(a.plane) - 60) / 30) * part((a.raise - 10) / 10));
     if (need <= 0 || out >= need) return a;
     return { ...a, raise: Math.hypot(swing, need), plane: (Math.atan2(swing, need) * 180) / Math.PI };
   };

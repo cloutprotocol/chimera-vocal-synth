@@ -13,9 +13,12 @@
  * blended, the belly didn't: this mesh's weights are soft, a quarter of the forearm's reaching
  * the middle of the upper arm, and where the skin's centres of rotation take that in their
  * stride a blended point swung 0.8 cm out of a jogging arm. Carried by the skin to its very
- * end, the biceps stood 1.3 cm out of the crook of a bent elbow, where the skin folds.) Working, it brightens from blue through amber to
- * red and its belly thickens. The skin isn't moved: swelling it over a working muscle was tried,
- * and on this mesh's quads 0.4 cm couldn't be seen and 1 cm read as a lump.
+ * end, the biceps stood 1.3 cm out of the crook of a bent elbow, where the skin folds.)
+ *
+ * Working, a muscle brightens from blue through amber to red and its belly thickens. The beams
+ * are drawn through the body, as the head's insides are: the far side's muscles show as bright
+ * as the near side's. The skin isn't moved: swelling it over a working muscle was tried, and on
+ * this mesh's quads 0.4 cm couldn't be seen and 1 cm read as a lump.
  *
  * The anchors, sizes and timings are hand-set to this mesh. It is a picture of muscles, not a
  * model of their forces.
@@ -26,18 +29,18 @@ import { V, mix } from "../ui/colors.ts";
 import { neutral } from "./pose.ts";
 import { vertexNormals, type Rig } from "./rig.ts";
 
-export type MuscleGroup = "torso" | "arm" | "leg";
-export type Side = "L" | "R";
-
+type Side = "L" | "R";
 /** how hard muscles work (0 to 1), by name: `<base>.<L|R>`, as in `"quadriceps.R": 0.85` */
 export type MuscleLoads = Partial<Record<string, number>>;
 
 
-/** where a muscle is fixed: a bone (`{S}` is the side), how far along it from head to tail, and an offset from there (cm, body axes at rest; z is mirrored on the left) */
+/**
+ * where a muscle is fixed: a bone (`{S}` is the side), how far along it from head to tail, and an
+ * offset from there (cm, body axes at rest; z is mirrored on the left)
+ */
 type Anchor = [string, number, [number, number, number]];
 interface MuscleSpec {
   base: string;
-  group: MuscleGroup;
   origin: Anchor;
   belly: Anchor;
   insert: Anchor;
@@ -52,30 +55,29 @@ interface MuscleSpec {
 
 const SPECS: MuscleSpec[] = [
   // the trunk
-  { base: "pectoralis", group: "torso", origin: ["chest", 0.55, [9.0, 1.5, 2.2]], belly: ["upperchest", 0.15, [10.2, -1.5, 7.2]], insert: ["upperarm.{S}", 0.28, [1.8, 0.5, -1.0]], half: [2.8, 0.8], outward: [0.95, 0.15, 0.25], fibres: 5, shortening: 0.22 },
-  { base: "rectusAbdominis", group: "torso", origin: ["hips", 0.35, [9.2, 2.5, 2.4]], belly: ["spine2", 0.4, [11.2, 0.0, 2.8]], insert: ["chest", 0.45, [10.6, -2.5, 3.0]], half: [1.9, 0.6], outward: [1, 0, 0.1], fibres: 3, shortening: 0.16 },
-  { base: "oblique", group: "torso", origin: ["hips", 0.55, [2.5, 2.0, 11.2]], belly: ["spine2", 0.5, [4.5, 0.0, 11.5]], insert: ["chest", 0.45, [4.5, -1.0, 11.0]], half: [2.3, 0.6], outward: [0.35, 0, 0.94], fibres: 4, shortening: 0.18 },
-  { base: "latissimus", group: "torso", origin: ["spine1", 0.4, [-4.2, 0.5, 3.5]], belly: ["chest", 0.4, [-4.5, 0.0, 9.8]], insert: ["upperarm.{S}", 0.32, [-1.5, 0.0, -1.0]], half: [3.1, 0.7], outward: [-0.75, 0, 0.66], fibres: 4, shortening: 0.22 },
-  { base: "trapezius", group: "torso", origin: ["neck", 0.25, [-2.2, -1.0, 2.0]], belly: ["upperchest", 0.68, [-2.6, -0.5, 6.2]], insert: ["clavicle.{S}", 0.84, [-1.4, 1.0, -0.8]], half: [2.2, 0.6], outward: [-0.65, 0.65, 0.4], fibres: 4, shortening: 0.18 },
+  { base: "pectoralis", origin: ["chest", 0.55, [9.0, 1.5, 2.2]], belly: ["upperchest", 0.15, [10.2, -1.5, 7.2]], insert: ["upperarm.{S}", 0.28, [1.8, 0.5, -1.0]], half: [2.8, 0.8], outward: [0.95, 0.15, 0.25], fibres: 5, shortening: 0.22 },
+  { base: "rectusAbdominis", origin: ["hips", 0.35, [9.2, 2.5, 2.4]], belly: ["spine2", 0.4, [11.2, 0.0, 2.8]], insert: ["chest", 0.45, [10.6, -2.5, 3.0]], half: [1.9, 0.6], outward: [1, 0, 0.1], fibres: 3, shortening: 0.16 },
+  { base: "oblique", origin: ["hips", 0.55, [2.5, 2.0, 11.2]], belly: ["spine2", 0.5, [4.5, 0.0, 11.5]], insert: ["chest", 0.45, [4.5, -1.0, 11.0]], half: [2.3, 0.6], outward: [0.35, 0, 0.94], fibres: 4, shortening: 0.18 },
+  { base: "latissimus", origin: ["spine1", 0.4, [-4.2, 0.5, 3.5]], belly: ["chest", 0.4, [-4.5, 0.0, 9.8]], insert: ["upperarm.{S}", 0.32, [-1.5, 0.0, -1.0]], half: [3.1, 0.7], outward: [-0.75, 0, 0.66], fibres: 4, shortening: 0.22 },
+  { base: "trapezius", origin: ["neck", 0.25, [-2.2, -1.0, 2.0]], belly: ["upperchest", 0.68, [-2.6, -0.5, 6.2]], insert: ["clavicle.{S}", 0.84, [-1.4, 1.0, -0.8]], half: [2.2, 0.6], outward: [-0.65, 0.65, 0.4], fibres: 4, shortening: 0.18 },
   // the arms
-  { base: "deltoid", group: "arm", origin: ["clavicle.{S}", 0.85, [0.3, 1.5, 0.4]], belly: ["upperarm.{S}", 0.35, [0.3, 1.8, 2.2]], insert: ["upperarm2.{S}", 0.3, [0.2, 0.8, 1.4]], half: [2.4, 0.9], outward: [0.15, 0.55, 0.82], fibres: 5, shortening: 0.2 },
-  { base: "biceps", group: "arm", origin: ["upperarm.{S}", 0.16, [2.2, 0.4, -0.2]], belly: ["upperarm2.{S}", 0.15, [3.2, 0.8, 0.2]], insert: ["forearm.{S}", 0.2, [1.6, 0.5, -0.3]], half: [1.8, 0.8], outward: [0.92, 0.35, 0.15], fibres: 4, shortening: 0.22 },
-  { base: "triceps", group: "arm", origin: ["upperarm.{S}", 0.2, [-2.0, -0.5, 0.0]], belly: ["upperarm2.{S}", 0.12, [-2.8, -0.8, 0.2]], insert: ["forearm.{S}", 0.06, [-1.6, -0.5, 0.0]], half: [1.8, 0.8], outward: [-0.92, -0.35, 0.15], fibres: 4, shortening: 0.22 },
-  { base: "forearmFlexor", group: "arm", origin: ["forearm.{S}", 0.22, [1.6, 0.5, -0.4]], belly: ["forearm.{S}", 0.65, [1.8, 0.6, -0.2]], insert: ["hand.{S}", 0.05, [0.8, 0.2, 0.0]], half: [1.3, 0.6], outward: [0.85, 0.4, -0.2], fibres: 3, shortening: 0.18 },
+  { base: "deltoid", origin: ["clavicle.{S}", 0.85, [0.3, 1.5, 0.4]], belly: ["upperarm.{S}", 0.35, [0.3, 1.8, 2.2]], insert: ["upperarm2.{S}", 0.3, [0.2, 0.8, 1.4]], half: [2.4, 0.9], outward: [0.15, 0.55, 0.82], fibres: 5, shortening: 0.2 },
+  { base: "biceps", origin: ["upperarm.{S}", 0.16, [2.2, 0.4, -0.2]], belly: ["upperarm2.{S}", 0.15, [3.2, 0.8, 0.2]], insert: ["forearm.{S}", 0.2, [1.6, 0.5, -0.3]], half: [1.8, 0.8], outward: [0.92, 0.35, 0.15], fibres: 4, shortening: 0.22 },
+  { base: "triceps", origin: ["upperarm.{S}", 0.2, [-2.0, -0.5, 0.0]], belly: ["upperarm2.{S}", 0.12, [-2.8, -0.8, 0.2]], insert: ["forearm.{S}", 0.06, [-1.6, -0.5, 0.0]], half: [1.8, 0.8], outward: [-0.92, -0.35, 0.15], fibres: 4, shortening: 0.22 },
+  { base: "forearmFlexor", origin: ["forearm.{S}", 0.22, [1.6, 0.5, -0.4]], belly: ["forearm.{S}", 0.65, [1.8, 0.6, -0.2]], insert: ["hand.{S}", 0.05, [0.8, 0.2, 0.0]], half: [1.3, 0.6], outward: [0.85, 0.4, -0.2], fibres: 3, shortening: 0.18 },
   // the hips and legs
-  { base: "gluteus", group: "leg", origin: ["hips", 0.62, [-4.0, -1.2, 3.6]], belly: ["pelvis.{S}", 0.76, [-5.8, -4.4, 1.4]], insert: ["thigh.{S}", 0.28, [-3.0, -1.8, 2.0]], half: [3.6, 1.2], outward: [-0.9, -0.1, 0.42], fibres: 5, shortening: 0.22 },
-  { base: "quadriceps", group: "leg", origin: ["thigh.{S}", 0.08, [4.6, 0.5, 0.2]], belly: ["thigh2.{S}", 0.12, [5.6, 0.0, 0.6]], insert: ["shin.{S}", 0.06, [3.4, 0.0, 0.0]], half: [3.2, 1.2], outward: [0.96, 0.05, 0.25], fibres: 5, shortening: 0.2 },
-  { base: "hamstring", group: "leg", origin: ["hips", 0.12, [-4.0, -2.0, 5.8]], belly: ["thigh2.{S}", 0.12, [-4.8, 0.0, -0.5]], insert: ["shin.{S}", 0.12, [-2.8, 0.0, -0.3]], half: [2.5, 1.0], outward: [-0.98, 0, -0.1], fibres: 4, shortening: 0.22 },
-  { base: "adductor", group: "leg", origin: ["hips", 0.1, [1.5, -1.5, 4.2]], belly: ["thigh.{S}", 0.55, [1.2, 0.0, -3.6]], insert: ["thigh2.{S}", 0.65, [0.5, 0.0, -2.6]], half: [2.1, 0.8], outward: [0.35, 0, -0.94], fibres: 3, shortening: 0.2 },
-  { base: "gastrocnemius", group: "leg", origin: ["thigh2.{S}", 0.88, [-2.8, 0.0, 0.0]], belly: ["shin.{S}", 0.34, [-4.3, 0.5, 0.2]], insert: ["foot.{S}", 0.04, [-1.9, -1.5, 0.0]], half: [2.4, 1.0], outward: [-0.98, 0.05, 0.1], fibres: 4, shortening: 0.18 },
-  { base: "tibialis", group: "leg", origin: ["shin.{S}", 0.18, [2.6, 0.0, 1.2]], belly: ["shin.{S}", 0.72, [2.8, 0.0, 1.0]], insert: ["foot.{S}", 0.35, [1.4, 0.8, -0.5]], half: [1.2, 0.6], outward: [0.85, 0, 0.52], fibres: 3, shortening: 0.18 },
+  { base: "gluteus", origin: ["hips", 0.62, [-4.0, -1.2, 3.6]], belly: ["pelvis.{S}", 0.76, [-5.8, -4.4, 1.4]], insert: ["thigh.{S}", 0.28, [-3.0, -1.8, 2.0]], half: [3.6, 1.2], outward: [-0.9, -0.1, 0.42], fibres: 5, shortening: 0.22 },
+  { base: "quadriceps", origin: ["thigh.{S}", 0.08, [4.6, 0.5, 0.2]], belly: ["thigh2.{S}", 0.12, [5.6, 0.0, 0.6]], insert: ["shin.{S}", 0.06, [3.4, 0.0, 0.0]], half: [3.2, 1.2], outward: [0.96, 0.05, 0.25], fibres: 5, shortening: 0.2 },
+  { base: "hamstring", origin: ["hips", 0.12, [-4.0, -2.0, 5.8]], belly: ["thigh2.{S}", 0.12, [-4.8, 0.0, -0.5]], insert: ["shin.{S}", 0.12, [-2.8, 0.0, -0.3]], half: [2.5, 1.0], outward: [-0.98, 0, -0.1], fibres: 4, shortening: 0.22 },
+  { base: "adductor", origin: ["hips", 0.1, [1.5, -1.5, 4.2]], belly: ["thigh.{S}", 0.55, [1.2, 0.0, -3.6]], insert: ["thigh2.{S}", 0.65, [0.5, 0.0, -2.6]], half: [2.1, 0.8], outward: [0.35, 0, -0.94], fibres: 3, shortening: 0.2 },
+  { base: "gastrocnemius", origin: ["thigh2.{S}", 0.88, [-2.8, 0.0, 0.0]], belly: ["shin.{S}", 0.34, [-4.3, 0.5, 0.2]], insert: ["foot.{S}", 0.04, [-1.9, -1.5, 0.0]], half: [2.4, 1.0], outward: [-0.98, 0.05, 0.1], fibres: 4, shortening: 0.18 },
+  { base: "tibialis", origin: ["shin.{S}", 0.18, [2.6, 0.0, 1.2]], belly: ["shin.{S}", 0.72, [2.8, 0.0, 1.0]], insert: ["foot.{S}", 0.35, [1.4, 0.8, -0.5]], half: [1.2, 0.6], outward: [0.85, 0, 0.52], fibres: 3, shortening: 0.18 },
 ];
 
 export interface MuscleState {
   readonly name: string;
   readonly base: string;
   readonly side: Side;
-  readonly group: MuscleGroup;
   readonly spec: MuscleSpec;
   readonly originBone: number;
   readonly bellyBone: number;
@@ -87,12 +89,8 @@ export interface MuscleState {
   readonly outwardRest: THREE.Vector3;
   /** its length standing at anatomical zero, origin to belly to insertion (cm) */
   restLength: number;
-  /** its length as posed now (cm) */
-  length: number;
   /** how hard it works now (0 to 1), after the rise and fall times */
   activation: number;
-  /** what `activation` is heading for */
-  targetActivation: number;
   /** its centre line from origin to insertion, under the rest mesh's skin: where each point is carried */
   centre: Seat[];
 }
@@ -120,7 +118,7 @@ const FIBRE_STEPS = 12;
 const RING_STEPS = 14;
 /** the belly's rings, by how far along the muscle */
 const RINGS = [0.32, 0.5, 0.68];
-/** how far under the skin a muscle's outer side lies, at least, in the rest mesh (cm): working fully it comes out a quarter of a cm at most */
+/** how far under the rest mesh's skin a muscle's outer side lies, at least, at its thickest (cm) */
 const DEPTH = 0.6;
 
 /** at rest between the line blue's mid tone and the app's blue, then blue, amber and red as it works */
@@ -135,8 +133,6 @@ export class MuscleSystem {
   readonly beams = new Beams();
   readonly muscles: MuscleState[] = [];
   readonly byName = new Map<string, MuscleState>();
-  /** the beams' brightness (0: not drawn, 1: as designed) */
-  gain = 1;
 
   private readonly poly = new Poly();
   private readonly p0 = new THREE.Vector3();
@@ -169,17 +165,17 @@ export class MuscleSystem {
           return new THREE.Vector3(head[0] + (tail[0] - head[0]) * along + off[0], head[1] + (tail[1] - head[1]) * along + off[1], head[2] + (tail[2] - head[2]) * along + sgn * off[2]);
         };
         const m: MuscleState = {
-          name: `${spec.base}.${side}`, base: spec.base, side, group: spec.group, spec,
+          name: `${spec.base}.${side}`, base: spec.base, side, spec,
           originBone: bone(spec.origin), bellyBone: bone(spec.belly), insertBone: bone(spec.insert),
           originRest: anchor(spec.origin, bone(spec.origin)),
           bellyRest: anchor(spec.belly, bone(spec.belly)),
           insertRest: anchor(spec.insert, bone(spec.insert)),
           outwardRest: new THREE.Vector3(spec.outward[0], spec.outward[1], sgn * spec.outward[2]).normalize(),
-          restLength: 1, length: 1, activation: 0, targetActivation: 0, centre: [],
+          restLength: 1, activation: 0, centre: [],
         };
         // its length standing, not in the mesh's A pose: measured from that, a body standing
         // still read its pectorals a third contracted, and lit them
-        m.restLength = m.length = this.measure(m);
+        m.restLength = this.measure(m);
         this.lay(m, restNormals);
         this.muscles.push(m);
         this.byName.set(m.name, m);
@@ -284,17 +280,16 @@ export class MuscleSystem {
 
   /**
    * How hard each muscle works now: call each frame after `rig.pose`. `dt` 0 goes straight to
-   * the pose's value; otherwise it rises and falls in a muscle's time. `loads` are added to what
-   * the pose shows (walk.ts gives a gait's).
+   * the pose's value; otherwise it rises and falls in a muscle's time. A muscle works as hard
+   * as its load (`loads`: walk.ts gives a gait's) or as the pose shows, whichever is more, and
+   * harder where both act.
    */
   update(dt: number, loads?: MuscleLoads | null): void {
     dt = Math.max(0, Math.min(0.1, dt));
     for (const m of this.muscles) {
-      m.length = this.measure(m);
-      const shortened = Math.min(1, Math.max(0, (m.restLength - m.length) / m.restLength) / m.spec.shortening);
+      const shortened = Math.min(1, Math.max(0, (m.restLength - this.measure(m)) / m.restLength) / m.spec.shortening);
       const load = loads?.[m.name] ?? 0;
       const target = Math.max(0, Math.min(1, Math.max(shortened, load, 0.55 * shortened + 0.65 * load)));
-      m.targetActivation = target;
       if (dt <= 0) m.activation = target;
       else m.activation += (target - m.activation) * (1 - Math.exp(-dt / (target > m.activation ? TAU_ATTACK : TAU_DECAY)));
     }
@@ -359,20 +354,17 @@ export class MuscleSystem {
   /** Draw the muscles under the skin as it is now (`skinned`: rig.skin's, or RigView's `posed`): call each frame after `update`. */
   draw(skinned: Float32Array<ArrayBufferLike>): void {
     this.beams.begin();
-    this.beams.gain = this.gain;
-    if (this.gain > 0.01) {
-      for (const m of this.muscles) {
-        const act = m.activation, nf = m.spec.fibres;
-        const col = muscleColor(act), alpha = 0.7 + 0.3 * act;
-        const width = act > 0.55 ? 1.6 : act > 0.25 ? 1.3 : 1.05;
-        this.carry(m, skinned);
-        for (let i = 0; i < nf; i++) {
-          const centre = Math.abs((i / (nf - 1)) * 2 - 1) < 0.35;
-          this.beams.poly(this.trace(m, i), col, centre ? width : width * 0.8, { alpha: centre ? alpha : alpha * 0.78, hot: act > 0.52 && centre });
-        }
-        for (let i = 0; i < RINGS.length; i++) {
-          this.beams.poly(this.trace(m, nf + i), col, 0.6, { alpha: (0.4 + 0.3 * act) * (i === 1 ? 1 : 0.75), close: true });
-        }
+    for (const m of this.muscles) {
+      const act = m.activation, nf = m.spec.fibres;
+      const col = muscleColor(act), alpha = 0.7 + 0.3 * act;
+      const width = act > 0.55 ? 1.6 : act > 0.25 ? 1.3 : 1.05;
+      this.carry(m, skinned);
+      for (let i = 0; i < nf; i++) {
+        const centre = Math.abs((i / (nf - 1)) * 2 - 1) < 0.35;
+        this.beams.poly(this.trace(m, i), col, centre ? width : width * 0.8, { alpha: centre ? alpha : alpha * 0.78, hot: act > 0.52 && centre });
+      }
+      for (let i = 0; i < RINGS.length; i++) {
+        this.beams.poly(this.trace(m, nf + i), col, 0.6, { alpha: (0.4 + 0.3 * act) * (i === 1 ? 1 : 0.75), close: true });
       }
     }
     this.beams.end();

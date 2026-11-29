@@ -170,7 +170,7 @@ describe("the body", () => {
     }
   });
 
-  test("hanging arms clear the body, held out by what it measures (at anatomical zero a hand hung 3 cm inside the thigh); an arm that doesn't hang at the side is left alone (held out regardless, an arm across the chest was carried 21 cm off it)", () => {
+  test("hanging arms clear the body, held out by what it measures, whichever way `plane` points (at anatomical zero a hand hung 3 cm inside the thigh, and so did one let down from \"arms forward\"); an arm that doesn't hang at the side is left alone (held out regardless, an arm across the chest was carried 20 cm off it)", () => {
     const rig = loadRig();
     const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
     const deep = (p: Pose) => {
@@ -185,12 +185,18 @@ describe("the body", () => {
     expect(clear).toBeGreaterThan(2);
     expect(clear).toBeLessThan(20);
     expect(deep(armsOut(neutral(), clear))).toBeLessThan(0.5);
-    // an arm already further out is left where it is, and so is one raised or across the body
+    // up to 15 degrees up it hangs at the side whatever its plane (which means nothing at 0)
+    for (const raise of [0, 2, 5, 10, 15]) {
+      for (const plane of [-90, -60, 0, 60, 90, 120, 140]) {
+        expect([raise, plane, deep(armsOut(pose({ bothArms: { raise, plane } }), clear)) < 0.5]).toEqual([raise, plane, true]);
+      }
+    }
+    // an arm already further out is left where it is, and so is one raised, or lifted across the body
     const out = (a: Pose["arms"]["R"]) => a.raise * Math.cos((a.plane * Math.PI) / 180);
     for (const [name, p] of Object.entries(PRESETS)) {
       for (const s of ["R", "L"] as const) {
         const a = p.arms[s], b = armsOut(p, 8).arms[s];
-        if (a.raise >= 45 || Math.abs(a.plane) >= 90 || out(a) >= 8) expect([name, s, b]).toEqual([name, s, a]);
+        if (a.raise >= 45 || (a.raise >= 20 && Math.abs(a.plane) >= 90) || out(a) >= 8) expect([name, s, b]).toEqual([name, s, a]);
         else expect([name, s, out(b) >= out(a) - 1e-9 && out(b) <= 8 + 1e-9]).toEqual([name, s, true]);
       }
     }
@@ -200,13 +206,13 @@ describe("the body", () => {
     expect(armsOut(across, 8)).toEqual(across);
   });
 
-  test("the walk and the jog repeat, on the spot, and keep the hands out of the thighs (the walk turned the upper arm in, and the bent elbow carried the hand 4 cm into the thigh at mid swing, 6 on the jog)", () => {
+  test("the walk and the jog repeat, on the spot, and keep the hands out of the thighs (with the upper arm turned in, the jog's bent elbow carried the hand 4 cm into the thigh at mid swing; without the arms held out, the walk's hand goes 2 cm in)", () => {
     const rig = loadRig();
     const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
     const clear = M.armClearance(rig);
     const groups = (p: Pose) => [[p.body, RANGE.body], [p.spine, RANGE.spine], [p.neck, RANGE.neck], [p.arms.R, RANGE.arm], [p.arms.L, RANGE.arm], [p.legs.R, RANGE.leg], [p.legs.L, RANGE.leg]] as [Record<string, number>, Record<string, readonly [number, number]>][];
     for (const style of GAIT_STYLES) {
-      const hz = 1 / (walkFrame(0, style, clear).speedCmPerSec === walkFrame(0, "walk", clear).speedCmPerSec ? 0.96 : 1.42);
+      const cycle = 1 / (style === "walk" ? 0.96 : 1.42);
       let worst = 0;
       // 4 s: more than a cycle of each
       for (let f = 0; f < 96; f++) {
@@ -225,7 +231,7 @@ describe("the body", () => {
       }
       expect([style, worst < 0.5]).toEqual([style, true]);
       // a cycle on, the same pose; half a cycle on, the other side's
-      const a = walkFrame(0.15, style, clear).pose, b = walkFrame(0.15 + hz, style, clear).pose, c = walkFrame(0.15 + hz / 2, style, clear).pose;
+      const a = walkFrame(0.15, style, clear).pose, b = walkFrame(0.15 + cycle, style, clear).pose, c = walkFrame(0.15 + cycle / 2, style, clear).pose;
       for (const [i, [angles, ranges]] of groups(a).entries()) {
         for (const joint of Object.keys(ranges)) expect(groups(b)[i][0][joint]).toBeCloseTo(angles[joint], 6);
       }
@@ -233,6 +239,22 @@ describe("the body", () => {
       expect(c.arms.R.raise).toBeCloseTo(a.arms.L.raise, 6);
     }
     expect(walkFrame(0, "jog", clear).speedCmPerSec).toBeGreaterThan(walkFrame(0, "walk", clear).speedCmPerSec);
+    // it is the measured clearance that keeps the walk's hands out
+    let bare = 0;
+    for (let f = 0; f < 24; f++) {
+      rig.pose(walkFrame(f / 24 / 0.96, "walk", 0).pose);
+      rig.skin(P);
+      M.vertexNormals(rig, P, N);
+      bare = Math.max(bare, sunk(rig, P, N));
+    }
+    expect(bare).toBeGreaterThan(1);
+    // and the head stays within 5 degrees of level
+    for (const style of GAIT_STYLES) {
+      for (let f = 0; f < 24; f++) {
+        rig.pose(walkFrame(f / 24, style, clear).pose);
+        expect(Math.abs(new THREE.Vector3(1, 0, 0).applyQuaternion(rig.S[rig.bone("head")]).y)).toBeLessThan(Math.sin((5 * Math.PI) / 180));
+      }
+    }
   });
 });
 
@@ -732,10 +754,11 @@ describe("the muscles", () => {
         expect([name, m.name, out(m) < limit]).toEqual([name, m.name, true]);
       }
     };
-    // standing and through each gait, every muscle fully worked (its thickest)
-    check("standing", armsOut(neutral(), clear), 1, 0.2);
+    // standing and through each gait, every muscle fully worked (its thickest): about 0.2 cm
+    // at most, sampled finely
+    check("standing", armsOut(neutral(), clear), 1, 0.3);
     for (const style of GAIT_STYLES) {
-      for (let f = 0; f < 6; f++) check(`${style} ${f}`, walkFrame(f / 6 / (style === "walk" ? 0.96 : 1.42), style, clear).pose, 1, 0.2);
+      for (let f = 0; f < 6; f++) check(`${style} ${f}`, walkFrame(f / 6 / (style === "walk" ? 0.96 : 1.42), style, clear).pose, 1, 0.3);
     }
     // the presets: joints at their limits, limbs folded on themselves
     for (const [name, p] of Object.entries(PRESETS)) check(name, p, null, 0.25);

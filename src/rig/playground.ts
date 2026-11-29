@@ -497,6 +497,8 @@ const gaitButtons = GAIT_STYLES.map((style) => {
   b.onclick = () => {
     const f = current(), on = f.gait !== style;
     f.stopMotion();
+    // a preset still easing in is taken as arrived: left part-way, the pose kept was neither
+    if (f.tween) f.state.pose = f.tween.to;
     f.tween = null;
     if (on) {
       f.gait = style;
