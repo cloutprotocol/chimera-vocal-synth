@@ -18,7 +18,9 @@ toward the camera over its pose or motion before returning to it and to the mout
 the joint groups on the right to adjust the pose. **Mirror** copies arm and leg edits to the other
 side and **copy pose** copies the selected figure's joint angles as code for `pose()`.
 
-A motion file loops on its figure. Editing that figure's pose, size, mouth or voice stops the clip.
+A motion file loops on its figure, and so do **walk** and **jog** beside it (made from curves,
+on the spot; pressed again, it stops). Editing that figure's pose, size, mouth or voice stops
+either.
 The body, front and back views frame the stage. The torso, head, face and side views frame the
 selected figure. The stage, orbit camera and pulse controls are saved in browser storage where
 available. Motion files stay in the current session. **Clear stage** resets the scene. Press **H**
@@ -38,6 +40,7 @@ and radius and average the wireframe strength with the nerve glow.
 | `src/rig/pose.ts` | the `Pose` type (anatomical angles), ranges of motion, presets |
 | `src/rig/head.ts` | `wearHead`: the head's skin grown from the neck, the head's lines on the head bone, the face moving |
 | `src/rig/motion.ts` | `Motion`: a clip from another tool (Mixamo's FBX, BVH, glTF) carried over onto the rig |
+| `src/rig/walk.ts` | `walkFrame`: a walk and a jog made from curves, as a pose for any moment |
 | `src/rig/view.ts` | the wireframe in CHIMERA's blue (and heat and weights views for finding faults) |
 | `src/rig/body.rig.bin` | the mesh, skeleton and weights (generated: `bun tools/rig/gen-body.ts`, never edited) |
 | `src/rig/playground.ts`, `rig.html` | the dev playground (not in the app's build) |
@@ -88,6 +91,17 @@ const motion = await Motion.load(rig, await file.arrayBuffer(), file.name); // .
 motion.pose(seconds);                                 // loops; motion.duration, motion.clip
 ```
 
+Or walk it or jog it, with no clip:
+
+```ts
+import { armClearance } from "./src/rig/rig.ts";
+import { walkFrame } from "./src/rig/walk.ts";
+const armOut = armClearance(rig);                     // once: how far out the arms hang clear (it poses the rig)
+// every frame, instead of rig.pose(…)
+const { pose: p, speedCmPerSec } = walkFrame(seconds, "walk", armOut); // or "jog"
+rig.pose(p);                                          // on the spot: move the figure by the speed yourself
+```
+
 `artic` and `tele` come from wherever the voice runs: the live worklet's telemetry messages
 (`VoiceModel.articFromArray(msg.t.artic)`), or a recording replayed with `TeleTrack`
 (`chimera render notes … --tele voice.tele`, `src/show/tele.ts`). Without a voice, pass an
@@ -114,6 +128,12 @@ is fitted to the model once.
   far out: one already further out, raised, or across the body is left as it is. `pose` itself
   is unchanged (0° is still anatomical zero). The playground draws its slider poses through
   `armsOut`; a clip's arms aren't cleared.
+- **Walk and jog** (`walkFrame`): each leg follows hand-set curves of hip, knee, ankle and toe
+  angle through a cycle, the other leg half a cycle behind; the pelvis lists, turns and sways
+  over the standing foot, the chest turns against it, the arms swing against the legs (held out
+  by `armOut` and a little more, as the hips come towards the passing hand) and the neck keeps
+  the head level. The walk is 0.96 cycles a second at 138 cm/s, the jog 1.42 at 255. The curves
+  aren't fitted to measured data, and nothing plants the feet.
 - **Skinning:** optimised centres of rotation (Le & Hodgins 2016), on the CPU: no candy-wrapper
   twist, no bulge. Plain linear blending is there too (what other tools do).
 - **Head:** a quad grid grown from the neck's rim over the head's own surface (`skinAt`), closed
@@ -173,13 +193,14 @@ rest joint `rig.H[i]`, and after `pose` its turn from rest `rig.S[i]` and joint 
 
 ## Checks
 
-- `bun test tests/rig.test.ts` (part of `bun run test`): the mesh's open edges, skinning at
-  rest, anatomical zero, the hanging arms clear of the thighs, the lips' cut lying on the drawn lips (shut; open narrow and wide, the
-  head turned), weights summing to 1, the face's motion staying off the crown and the rim, the
-  head following its parent's transform; and motion: bone names across tools, every preset
-  written as a BVH (from a standing and a T-pose reference, turned, in other units) and read
-  back to within 0.1 cm and the hands to 0.5°, the hips' height, a skeleton without toes, a
-  one-frame clip, seeking, and the source moved by its parent.
+- `bun test tests/rig.test.ts` (part of `bun run test`): the mesh's open edges, skinning at rest,
+  anatomical zero, the hanging arms clear of the thighs (standing, walking and jogging), the gaits
+  repeating, the lips' cut lying on the drawn lips (shut; open narrow and wide, the head turned),
+  weights summing to 1, the face's motion staying off the crown and the rim, the head following
+  its parent's transform; and motion: bone names across tools, every preset written as a BVH (from
+  a standing and a T-pose reference, turned, in other units) and read back to within 0.1 cm and
+  the hands to 0.5°, the hips' height, a skeleton without toes, a one-frame clip, seeking, and the
+  source moved by its parent.
 - `/rig.html`: look at it. A metric isn't the picture.
 
 ## The nerve x-ray

@@ -15,7 +15,7 @@
   #chat { flex: none; margin-top: 6px; }
   #line { display: block; width: 100%; box-sizing: border-box; padding: 3px 5px; }
   #joints { right: 12px; top: 12px; width: 210px; max-height: calc(100dvh - 24px); }
-  .row, #cast, #pulses { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
+  .row, #cast, #pulses, #gaits { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; }
   .row + .row { margin-top: 6px; }
   #cast-tools { display: flex; align-items: center; gap: 5px; padding-right: 32px; }
   label { display: inline-flex; gap: 4px; align-items: center; }
@@ -66,6 +66,7 @@
     </div>
     <div class="row">
       <label class="file-button">motion file <input id="motion" type="file" accept=".fbx,.bvh,.glb,.gltf"></label>
+      <span id="gaits" aria-label="Built-in motions"></span>
       <span id="motion-name" hidden></span>
       <select id="clip" aria-label="Motion clip" hidden></select>
       <button id="copy">copy pose</button>

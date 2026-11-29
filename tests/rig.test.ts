@@ -10,6 +10,7 @@ import type { Rig as RigT } from "../src/rig/rig.ts";
 import type { Pose } from "../src/rig/pose.ts";
 import { arm, armsOut, leg, neutral, pose, PRESETS, RANGE, serializePose } from "../src/rig/pose.ts";
 import { aimNeck } from "../src/rig/aimNeck.ts";
+import { GAIT_STYLES, walkFrame } from "../src/rig/walk.ts";
 
 test("copy pose round-trips presets and arbitrary joint angles", () => {
   let seed = 13;
@@ -196,6 +197,41 @@ describe("the body", () => {
     expect(out(armsOut(pose({ bothArms: { raise: 8, plane: 40 } }), 8).arms.L)).toBeCloseTo(8, 6);
     const across = pose({ bothArms: { raise: 40, plane: 120, elbow: 90 } });
     expect(armsOut(across, 8)).toEqual(across);
+  });
+
+  test("the walk and the jog repeat, on the spot, and keep the hands out of the thighs (the walk turned the upper arm in, and the bent elbow carried the hand 4 cm into the thigh at mid swing, 6 on the jog)", () => {
+    const rig = loadRig();
+    const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
+    const clear = M.armClearance(rig);
+    const groups = (p: Pose) => [[p.body, RANGE.body], [p.spine, RANGE.spine], [p.neck, RANGE.neck], [p.arms.R, RANGE.arm], [p.arms.L, RANGE.arm], [p.legs.R, RANGE.leg], [p.legs.L, RANGE.leg]] as [Record<string, number>, Record<string, readonly [number, number]>][];
+    for (const style of GAIT_STYLES) {
+      const hz = 1 / (walkFrame(0, style, clear).speedCmPerSec === walkFrame(0, "walk", clear).speedCmPerSec ? 0.96 : 1.42);
+      let worst = 0;
+      // 4 s: more than a cycle of each
+      for (let f = 0; f < 96; f++) {
+        const { pose: p, phase } = walkFrame(f / 24, style, clear);
+        expect(phase).toBeGreaterThanOrEqual(0);
+        expect(phase).toBeLessThan(1);
+        for (const [angles, ranges] of groups(p)) {
+          for (const joint of Object.keys(ranges)) expect([style, f, joint, Number.isFinite(angles[joint])]).toEqual([style, f, joint, true]);
+        }
+        // on the spot
+        expect(p.body.x).toBe(0);
+        rig.pose(p);
+        rig.skin(P);
+        M.vertexNormals(rig, P, N);
+        worst = Math.max(worst, sunk(rig, P, N));
+      }
+      expect([style, worst < 0.5]).toEqual([style, true]);
+      // a cycle on, the same pose; half a cycle on, the other side's
+      const a = walkFrame(0.15, style, clear).pose, b = walkFrame(0.15 + hz, style, clear).pose, c = walkFrame(0.15 + hz / 2, style, clear).pose;
+      for (const [i, [angles, ranges]] of groups(a).entries()) {
+        for (const joint of Object.keys(ranges)) expect(groups(b)[i][0][joint]).toBeCloseTo(angles[joint], 6);
+      }
+      expect(c.legs.L.knee).toBeCloseTo(a.legs.R.knee, 6);
+      expect(c.arms.R.raise).toBeCloseTo(a.arms.L.raise, 6);
+    }
+    expect(walkFrame(0, "jog", clear).speedCmPerSec).toBeGreaterThan(walkFrame(0, "walk", clear).speedCmPerSec);
   });
 });
 

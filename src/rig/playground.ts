@@ -17,6 +17,7 @@ import { Motion, readMotion } from "./motion.ts";
 import { armsOut, neutral, pose, PRESETS, RANGE, serializePose, type Pose } from "./pose.ts";
 import { armClearance, neckTurns, Rig } from "./rig.ts";
 import { aimNeck } from "./aimNeck.ts";
+import { GAIT_STYLES, walkFrame, type GaitStyle } from "./walk.ts";
 import { RigView } from "./view.ts";
 import type { Nerves, NerveView, NerveLook } from "./nerves.ts";
 
@@ -148,6 +149,7 @@ class Figure {
   liveArtic: HumanArtic | null = null;
   tween: { from: Pose; to: Pose; start: number } | null = null;
   motion: Motion | null = null;
+  gait: GaitStyle | null = null;
   motionTime = 0;
   motionRequest = 0;
   file: { data: ArrayBuffer; name: string; clips: string[]; index: number } | null = null;
@@ -202,7 +204,7 @@ class Figure {
 
   stopMotion(): void {
     this.motionRequest++;
-    this.motion = null;
+    this.motion = this.gait = null;
     this.posed = null;
   }
 
@@ -224,9 +226,10 @@ class Figure {
     this.lookBlend = clamp(this.lookBlend + elapsed * (speaking ? 1 / 0.3 : -1 / 0.4), 0, 1);
     const p = this.state.pose;
     if (this.motion) this.motion.pose(this.motionTime += Math.min(elapsed, 0.1));
+    else if (this.gait) this.rig.pose(walkFrame(this.motionTime += Math.min(elapsed, 0.1), this.gait, ARM_CLEAR).pose);
     else if (this.posed !== p) this.rig.pose(armsOut(p, ARM_CLEAR));
     else if (!this.lookBlend) return;
-    this.posed = this.motion || this.lookBlend ? null : p;
+    this.posed = this.motion || this.gait || this.lookBlend ? null : p;
     this.rigMoved = true;
     if (!this.lookBlend) {
       this.neckAim = null;
@@ -458,13 +461,33 @@ jointGroups(neutral()).forEach(({ label, ranges }, index) => {
   el("joints").append(group);
 });
 
+const gaitButtons = GAIT_STYLES.map((style) => {
+  const b = document.createElement("button");
+  b.textContent = b.dataset.gait = style;
+  // on the spot, looping: pressed again it stops, as editing the pose does
+  b.onclick = () => {
+    const f = current(), on = f.gait !== style;
+    f.stopMotion();
+    f.tween = null;
+    if (on) {
+      f.gait = style;
+      f.motionTime = 0;
+    }
+    notice.value = "";
+    refreshMotion();
+  };
+  return b;
+});
+el("gaits").append(...gaitButtons);
+
 function refreshPose(): void {
   const groups = jointGroups(current().state.pose);
   for (const refresh of sliders) refresh(groups);
 }
 
 function refreshMotion(): void {
-  const { file, motion } = current();
+  const { file, motion, gait } = current();
+  for (const b of gaitButtons) b.setAttribute("aria-pressed", String(b.dataset.gait === gait));
   const name = el("motion-name");
   name.textContent = file ? file.name + (motion ? "" : " (stopped)") : "";
   name.hidden = !file;
@@ -689,6 +712,7 @@ async function play(f: Figure, name: string, read: () => Promise<ArrayBuffer>, i
     const motion = new Motion(f.rig, root, clips[clip]);
     f.tween = null;
     f.motion = motion;
+    f.gait = null;
     f.motionTime = 0;
     f.file = { data, name, index: clip, clips: clips.map((c) => `${c.name} (${c.duration.toFixed(1)} s)`) };
     if (f === current()) {
