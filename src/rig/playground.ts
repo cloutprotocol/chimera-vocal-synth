@@ -14,8 +14,8 @@ import type { HumanArtic } from "../wasm/types.ts";
 import type { BodyName, TelemetryMessage } from "../worklet/protocol.ts";
 import rigUrl from "./body.rig.bin?url";
 import { Motion, readMotion } from "./motion.ts";
-import { neutral, pose, PRESETS, RANGE, serializePose, type Pose } from "./pose.ts";
-import { neckTurns, Rig } from "./rig.ts";
+import { armsOut, neutral, pose, PRESETS, RANGE, serializePose, type Pose } from "./pose.ts";
+import { armClearance, neckTurns, Rig } from "./rig.ts";
 import { aimNeck } from "./aimNeck.ts";
 import { RigView } from "./view.ts";
 import type { Nerves, NerveView, NerveLook } from "./nerves.ts";
@@ -32,6 +32,9 @@ const [{ wearHead, HEAD_LOOKS, HEAD_LOOK }, { VoiceModel }, { REST_ARTIC }, nerv
   rigBytes,
 ]);
 
+// How far out a hanging arm is held so its hand clears the thigh: every figure wears the same
+// body. The sliders keep the pose as set (0° is anatomical zero); only the drawn arm is held out.
+const ARM_CLEAR = armClearance(new Rig(bytes));
 // WASM gives the same body and rate the same model handle. Keep the three possible models
 // for the page's lifetime so removing one figure cannot drop another figure's model.
 const models = new Map<BodyName, InstanceType<typeof VoiceModel>>();
@@ -221,7 +224,7 @@ class Figure {
     this.lookBlend = clamp(this.lookBlend + elapsed * (speaking ? 1 / 0.3 : -1 / 0.4), 0, 1);
     const p = this.state.pose;
     if (this.motion) this.motion.pose(this.motionTime += Math.min(elapsed, 0.1));
-    else if (this.posed !== p) this.rig.pose(p);
+    else if (this.posed !== p) this.rig.pose(armsOut(p, ARM_CLEAR));
     else if (!this.lookBlend) return;
     this.posed = this.motion || this.lookBlend ? null : p;
     this.rigMoved = true;

@@ -9,7 +9,9 @@ of its own. You pose it, skin it and draw it in your own three.js scene, frame b
 
 Run `bun run dev` and open `/rig.html`. Add figures with **+** and select them with their chips or
 by clicking a figure. Drag the canvas to orbit. Choose a voice, pitch, size, wireframe or nerve
-look, mouth opening and pose for each figure. Type in the chat bar and press **Enter** to speak.
+look, mouth opening and pose for each figure (a hanging arm is drawn held just clear of the
+thigh, whatever its sliders say: see Hanging arms below). Type in the chat bar and press
+**Enter** to speak.
 Spoken words appear at the speaker's lips and fly away, even with the controls hidden.
 **↑** in the empty bar recalls the last line. The selected figure speaks at its pitch, turning
 toward the camera over its pose or motion before returning to it and to the mouth slider. Open
@@ -106,6 +108,12 @@ is fitted to the model once.
   adds what bodies do on their own: the collarbone rises about 10° as the arm goes overhead, the
   arm turns out as it rises to the side, the pelvis rolls back past about 55° of hip flexion,
   twist is shared along each limb, and a head turn is spread up the whole neck.
+- **Hanging arms:** at anatomical zero a hand hangs 3 cm inside the thigh. `armClearance(rig)`
+  measures how far out the arms have to be held for the forearms and hands to clear the body by
+  1 cm (5.3° on this mesh), and `armsOut(pose, degrees)` holds an arm that hangs at the side that
+  far out: one already further out, raised, or across the body is left as it is. `pose` itself
+  is unchanged (0° is still anatomical zero). The playground draws its slider poses through
+  `armsOut`; a clip's arms aren't cleared.
 - **Skinning:** optimised centres of rotation (Le & Hodgins 2016), on the CPU: no candy-wrapper
   twist, no bulge. Plain linear blending is there too (what other tools do).
 - **Head:** a quad grid grown from the neck's rim over the head's own surface (`skinAt`), closed
@@ -166,7 +174,7 @@ rest joint `rig.H[i]`, and after `pose` its turn from rest `rig.S[i]` and joint 
 ## Checks
 
 - `bun test tests/rig.test.ts` (part of `bun run test`): the mesh's open edges, skinning at
-  rest, anatomical zero, the lips' cut lying on the drawn lips (shut; open narrow and wide, the
+  rest, anatomical zero, the hanging arms clear of the thighs, the lips' cut lying on the drawn lips (shut; open narrow and wide, the
   head turned), weights summing to 1, the face's motion staying off the crown and the rim, the
   head following its parent's transform; and motion: bone names across tools, every preset
   written as a BVH (from a standing and a T-pose reference, turned, in other units) and read

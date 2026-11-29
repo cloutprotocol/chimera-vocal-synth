@@ -8,7 +8,7 @@ import * as THREE from "three";
 import { initEngine } from "./harness.ts";
 import type { Rig as RigT } from "../src/rig/rig.ts";
 import type { Pose } from "../src/rig/pose.ts";
-import { arm, leg, neutral, pose, PRESETS, RANGE, serializePose } from "../src/rig/pose.ts";
+import { arm, armsOut, leg, neutral, pose, PRESETS, RANGE, serializePose } from "../src/rig/pose.ts";
 import { aimNeck } from "../src/rig/aimNeck.ts";
 
 test("copy pose round-trips presets and arbitrary joint angles", () => {
@@ -34,6 +34,8 @@ test("copy pose round-trips presets and arbitrary joint angles", () => {
 
 type Mods = {
   Rig: typeof import("../src/rig/rig.ts").Rig;
+  vertexNormals: typeof import("../src/rig/rig.ts").vertexNormals;
+  armClearance: typeof import("../src/rig/rig.ts").armClearance;
   motion: typeof import("../src/rig/motion.ts");
   pose: typeof import("../src/rig/pose.ts");
   head: typeof import("../src/rig/head.ts");
@@ -47,7 +49,7 @@ beforeAll(async () => {
   await initEngine();
   // the head reads the engine's tables as it loads: after the engine
   const [rig, pose, head, analysis, body, a3d, motion, nerves] = await Promise.all([import("../src/rig/rig.ts"), import("../src/rig/pose.ts"), import("../src/rig/head.ts"), import("../src/ui/analysis.ts"), import("../src/ui/body.ts"), import("../src/ui/render/anatomy3d.ts"), import("../src/rig/motion.ts"), import("../src/rig/nerves.ts")]);
-  M = { Rig: rig.Rig, motion, pose, head, VoiceModel: analysis.VoiceModel, BODIES: body.PRESETS, REST_ARTIC: a3d.REST_ARTIC, nerves };
+  M = { Rig: rig.Rig, vertexNormals: rig.vertexNormals, armClearance: rig.armClearance, motion, pose, head, VoiceModel: analysis.VoiceModel, BODIES: body.PRESETS, REST_ARTIC: a3d.REST_ARTIC, nerves };
 });
 
 function loadRig(): RigT {
@@ -101,6 +103,42 @@ const maxMove = (A: ArrayLike<number>, B: ArrayLike<number>, ids: Iterable<numbe
   return m;
 };
 
+/** how far (cm) the deepest forearm or hand vertex is behind the skin of the trunk and thighs nearest it */
+function sunk(rig: RigT, P: Float32Array, N: Float32Array): number {
+  const INF = rig.INF;
+  const bone = (i: number) => {
+    let most = 0, at = 0;
+    for (let j = 0; j < INF; j++) {
+      if (rig.skinWeight[INF * i + j] > most) {
+        most = rig.skinWeight[INF * i + j];
+        at = rig.skinIndex[INF * i + j];
+      }
+    }
+    return rig.bones[at].name;
+  };
+  let deepest = 0;
+  for (const s of ["R", "L"]) {
+    const arm: number[] = [], body: number[] = [];
+    for (let i = 0; i < rig.bodyVertices; i++) {
+      const n = bone(i);
+      if ([`forearm.${s}`, `forearm2.${s}`, `hand.${s}`].includes(n)) arm.push(i);
+      else if (/^(hips|spine|chest|upperchest)/.test(n) || [`pelvis.${s}`, `thigh.${s}`, `thigh2.${s}`, `hipHelper.${s}`, `hipFront.${s}`].includes(n)) body.push(i);
+    }
+    for (const i of arm) {
+      let best = 36, q = -1;
+      for (const b of body) {
+        const d = at(P, i).distanceToSquared(at(P, b));
+        if (d < best) {
+          best = d;
+          q = b;
+        }
+      }
+      if (q >= 0) deepest = Math.max(deepest, -at(P, i).sub(at(P, q)).dot(at(N, q)));
+    }
+  }
+  return deepest;
+}
+
 describe("the body", () => {
   test("its only open edges are the neck's rim", () => {
     const rig = loadRig(), open = openEdges(rig);
@@ -128,6 +166,36 @@ describe("the body", () => {
       const hip = rig.P[rig.bone(`thigh.${s}`)], ankle = rig.P[rig.bone(`foot.${s}`)];
       expect(Math.abs(ankle.z - hip.z)).toBeLessThan(0.05);
     }
+  });
+
+  test("hanging arms clear the body, held out by what it measures (at anatomical zero a hand hung 3 cm inside the thigh); an arm that doesn't hang at the side is left alone (held out regardless, an arm across the chest was carried 21 cm off it)", () => {
+    const rig = loadRig();
+    const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
+    const deep = (p: Pose) => {
+      rig.pose(p);
+      rig.skin(P);
+      M.vertexNormals(rig, P, N);
+      return sunk(rig, P, N);
+    };
+    // anatomical zero itself is left as it is, hands in the thighs
+    expect(deep(neutral())).toBeGreaterThan(2);
+    const clear = M.armClearance(rig);
+    expect(clear).toBeGreaterThan(2);
+    expect(clear).toBeLessThan(20);
+    expect(deep(armsOut(neutral(), clear))).toBeLessThan(0.5);
+    // an arm already further out is left where it is, and so is one raised or across the body
+    const out = (a: Pose["arms"]["R"]) => a.raise * Math.cos((a.plane * Math.PI) / 180);
+    for (const [name, p] of Object.entries(PRESETS)) {
+      for (const s of ["R", "L"] as const) {
+        const a = p.arms[s], b = armsOut(p, 8).arms[s];
+        if (a.raise >= 45 || Math.abs(a.plane) >= 90 || out(a) >= 8) expect([name, s, b]).toEqual([name, s, a]);
+        else expect([name, s, out(b) >= out(a) - 1e-9 && out(b) <= 8 + 1e-9]).toEqual([name, s, true]);
+      }
+    }
+    expect(out(armsOut(neutral(), 8).arms.R)).toBeCloseTo(8, 6);
+    expect(out(armsOut(pose({ bothArms: { raise: 8, plane: 40 } }), 8).arms.L)).toBeCloseTo(8, 6);
+    const across = pose({ bothArms: { raise: 40, plane: 120, elbow: 90 } });
+    expect(armsOut(across, 8)).toEqual(across);
   });
 });
 
