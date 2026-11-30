@@ -25,8 +25,9 @@ and the CLI) under a React UI. See the README.
   `crates/chimera-plugin/`: CLAP, VST3 and AU (`docs/plugin.md`).
 - `src/wasm/`: the UI's facade over the engine. `src/worklet/`: the AudioWorklet. `src/ui/`: React
   and the canvas renderers. `src/song/`: Sing's tunes, fitting words to them, clip recording.
-- `src/rig/`: a body the 3D head can be worn on (`docs/rig.md`); `rig.html` is its dev page and
-  `tools/rig/gen-body.ts` makes its mesh (`src/rig/body.rig.bin`: generated, never edited).
+- `src/rig/`: a body the 3D head can be worn on (`docs/rig.md`); `rig.html` is its dev playground
+  (wireframe and nerve x-ray), and `tools/rig/gen-body.ts` makes its mesh
+  (`src/rig/body.rig.bin`: generated, never edited).
 - `tests/`: bun tests on the wasm build. `tools/`: e2e, layout lint, spectrogram, speech judges
   (`asr/` Whisper, `tsp/` the real speakers' data).
 - `docs/`: architecture, the engine contract (`rust-engine.md`), the UI look, the singer and
@@ -53,6 +54,9 @@ and the CLI) under a React UI. See the README.
 - **The wasm loads before the UI.** A module that calls the engine at import must not be reachable
   from `src/main.tsx`'s static imports. Check: `bun tools/e2e.ts` against `bun run preview`.
 - **DOM content flows in `.screen-body`, never absolutely positioned.** Check: `bun run lint:layout`.
+- **On a phone, everything you touch comes before everything you only watch.** The head stays
+  first; a screen with nothing to touch (a chart, the tube, the folds) is `<Screen watch>` and goes
+  below the tab's controls in its phone layout. Check: `bun run lint:layout`.
 - **Text is readable: Hershey Medium, 11 px or larger, never in a line colour (`--blue-dim`,
   `--blue-mid`, `--frame`) or dimmed by opacity** (`docs/ui-redesign.md` → Type). Check:
   `bun run lint:layout` fails text under 11 px.

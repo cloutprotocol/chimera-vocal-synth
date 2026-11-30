@@ -23,7 +23,7 @@
  * (bind) pose is the mesh's (an A pose), and every bone's transform is from rest: x' = S x + t.
  */
 import * as THREE from "three";
-import type { Arm, Leg, Pose } from "./pose.ts";
+import { pose as poseOf, type Arm, type Leg, type Pose } from "./pose.ts";
 
 export interface BoneDef {
   name: string;
@@ -89,6 +89,15 @@ const SPINE = ["spine1", "spine2", "chest", "upperchest"];
 const SPINE_SHARE = { flex: [0.32, 0.28, 0.22, 0.18], bend: [0.25, 0.25, 0.25, 0.25], twist: [0.1, 0.2, 0.3, 0.4] };
 const NECK = ["neck", "head"];
 const NECK_SHARE = { flex: [0.6, 0.4], bend: [0.65, 0.35], twist: [0.45, 0.55] };
+
+function jointTurn(share: typeof NECK_SHARE, j: number, a: Pose["neck"]): THREE.Quaternion {
+  return rot(Y, share.twist[j] * a.twist).multiply(rot(Z, -share.flex[j] * a.flex)).multiply(rot(X, share.bend[j] * a.bend));
+}
+
+/** Local turns at the base of the neck and at the head, lowest first. */
+export function neckTurns(a: Pose["neck"]): [THREE.Quaternion, THREE.Quaternion] {
+  return [jointTurn(NECK_SHARE, 0, a), jointTurn(NECK_SHARE, 1, a)];
+}
 
 export class Rig {
   readonly header: Header;
@@ -288,10 +297,9 @@ export class Rig {
     // thighs are measured from the trunk, so they stay where theirs do.
     this.roll = (S.pelvis * (pelvicRoll(p.legs.R.flex) + pelvicRoll(p.legs.L.flex))) / 2;
     set("hips", rot(Y, p.body.turn).multiply(rot(Z, -p.body.tip)).multiply(rot(X, p.body.lean)).multiply(rot(Z, this.roll)));
-    const bendy = (names: string[], share: { flex: number[]; bend: number[]; twist: number[] }, a: { flex: number; bend: number; twist: number }) =>
-      names.forEach((name, j) => set(name, rot(Y, share.twist[j] * a.twist).multiply(rot(Z, -share.flex[j] * a.flex)).multiply(rot(X, share.bend[j] * a.bend))));
-    bendy(SPINE, SPINE_SHARE, p.spine);
-    bendy(NECK, NECK_SHARE, p.neck);
+    SPINE.forEach((name, j) => set(name, jointTurn(SPINE_SHARE, j, p.spine)));
+    const neck = neckTurns(p.neck);
+    NECK.forEach((name, j) => set(name, neck[j]));
     L[this.bone("spine1")].premultiply(rot(Z, -0.55 * this.roll));
     L[this.bone("spine2")].premultiply(rot(Z, -0.45 * this.roll));
     for (const side of ["R", "L"] as const) {
@@ -478,6 +486,66 @@ export function vertexNormals(rig: Rig, P: Float32Array<ArrayBufferLike>, out: F
     out[3 * i + 2] /= l;
   }
   return out;
+}
+
+/**
+ * How far out to the side (degrees) the hanging arms have to be held for the forearms and hands
+ * to clear the trunk and thighs. At anatomical zero they don't: a hand hangs 3 cm inside the
+ * thigh. The rig is posed to find it (and left standing with its arms that far out): the angle is
+ * halved until every forearm and hand vertex is 1 cm or more in front of the body's skin
+ * nearest it (a hand just touching the thigh reads as one sunk into it, in lines you can see
+ * through). Measured, not a constant, so it holds if the mesh is regenerated. The legs are
+ * standing: it doesn't clear a thigh brought to the hand.
+ */
+export function armClearance(rig: Rig): number {
+  const gap = 1;
+  const INF = rig.INF;
+  const arm: number[][] = [[], []], body: number[][] = [[], []];
+  for (let i = 0; i < rig.bodyVertices; i++) {
+    let most = 0, bone = 0;
+    for (let j = 0; j < INF; j++) {
+      if (rig.skinWeight[INF * i + j] > most) {
+        most = rig.skinWeight[INF * i + j];
+        bone = rig.skinIndex[INF * i + j];
+      }
+    }
+    const name = rig.bones[bone].name, side = name.endsWith(".L") ? 1 : 0;
+    if (/^(forearm|forearm2|hand)\./.test(name)) arm[side].push(i);
+    else if (/^(hips|spine|chest|upperchest)/.test(name)) body[0].push(i), body[1].push(i);
+    else if (/^(pelvis|thigh|thigh2|hipHelper|hipFront)\./.test(name)) body[side].push(i);
+  }
+  const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
+  /** how far the nearest forearm or hand vertex is in front of the body's skin (negative: behind it), arms out by `deg` */
+  const clear = (deg: number): number => {
+    rig.pose(poseOf({ bothArms: { raise: deg } }));
+    rig.skin(P);
+    vertexNormals(rig, P, N);
+    let least = Infinity;
+    for (const side of [0, 1]) {
+      for (const i of arm[side]) {
+        let best = 36, at = -1;
+        for (const q of body[side]) {
+          const d = (P[3 * i] - P[3 * q]) ** 2 + (P[3 * i + 1] - P[3 * q + 1]) ** 2 + (P[3 * i + 2] - P[3 * q + 2]) ** 2;
+          if (d < best) {
+            best = d;
+            at = q;
+          }
+        }
+        if (at < 0) continue;
+        least = Math.min(least, (P[3 * i] - P[3 * at]) * N[3 * at] + (P[3 * i + 1] - P[3 * at + 1]) * N[3 * at + 1] + (P[3 * i + 2] - P[3 * at + 2]) * N[3 * at + 2]);
+      }
+    }
+    return least;
+  };
+  if (clear(0) >= gap) return 0;
+  let lo = 0, hi = 40;
+  for (let k = 0; k < 7; k++) {
+    const mid = (lo + hi) / 2;
+    if (clear(mid) >= gap) hi = mid;
+    else lo = mid;
+  }
+  clear(hi);
+  return hi;
 }
 
 /**

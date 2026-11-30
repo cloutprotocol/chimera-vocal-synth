@@ -8,28 +8,82 @@ import * as THREE from "three";
 import { initEngine } from "./harness.ts";
 import type { Rig as RigT } from "../src/rig/rig.ts";
 import type { Pose } from "../src/rig/pose.ts";
+import { arm, armsOut, leg, neutral, pose, PRESETS, RANGE, serializePose } from "../src/rig/pose.ts";
+import { aimNeck } from "../src/rig/aimNeck.ts";
+import { GAIT_STYLES, walkFrame } from "../src/rig/walk.ts";
+import { MuscleSystem } from "../src/rig/muscles.ts";
+
+test("copy pose round-trips presets and arbitrary joint angles", () => {
+  let seed = 13;
+  const randomPart = (ranges: Record<string, readonly [number, number]>) =>
+    Object.fromEntries(Object.entries(ranges).map(([joint, [min, max]]) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return [joint, min + (max - min) * (seed / 2 ** 32)];
+    }));
+  const asymmetric = pose({
+    body: randomPart(RANGE.body), spine: randomPart(RANGE.spine), neck: randomPart(RANGE.neck),
+    arms: { R: arm(randomPart(RANGE.arm)), L: arm(randomPart(RANGE.arm)) },
+    legs: { R: leg(randomPart(RANGE.leg)) },
+  });
+  const symmetric = pose({ bothArms: randomPart(RANGE.arm), bothLegs: randomPart(RANGE.leg) });
+  for (const p of [...Object.values(PRESETS), asymmetric, symmetric]) {
+    expect(new Function("pose", `return ${serializePose(p)}`)(pose)).toEqual(p);
+  }
+  expect(serializePose(neutral())).toBe("pose({})");
+  expect(serializePose(PRESETS["T pose"])).toBe("pose({bothArms: {raise: 90}})");
+  expect(serializePose(symmetric)).toContain("bothLegs");
+});
 
 type Mods = {
   Rig: typeof import("../src/rig/rig.ts").Rig;
+  vertexNormals: typeof import("../src/rig/rig.ts").vertexNormals;
+  armClearance: typeof import("../src/rig/rig.ts").armClearance;
   motion: typeof import("../src/rig/motion.ts");
   pose: typeof import("../src/rig/pose.ts");
   head: typeof import("../src/rig/head.ts");
   VoiceModel: typeof import("../src/ui/analysis.ts").VoiceModel;
   BODIES: typeof import("../src/ui/body.ts").PRESETS;
   REST_ARTIC: typeof import("../src/ui/render/anatomy3d.ts").REST_ARTIC;
+  nerves: typeof import("../src/rig/nerves.ts");
 };
 let M: Mods;
 beforeAll(async () => {
   await initEngine();
   // the head reads the engine's tables as it loads: after the engine
-  const [rig, pose, head, analysis, body, a3d, motion] = await Promise.all([import("../src/rig/rig.ts"), import("../src/rig/pose.ts"), import("../src/rig/head.ts"), import("../src/ui/analysis.ts"), import("../src/ui/body.ts"), import("../src/ui/render/anatomy3d.ts"), import("../src/rig/motion.ts")]);
-  M = { Rig: rig.Rig, motion, pose, head, VoiceModel: analysis.VoiceModel, BODIES: body.PRESETS, REST_ARTIC: a3d.REST_ARTIC };
+  const [rig, pose, head, analysis, body, a3d, motion, nerves] = await Promise.all([import("../src/rig/rig.ts"), import("../src/rig/pose.ts"), import("../src/rig/head.ts"), import("../src/ui/analysis.ts"), import("../src/ui/body.ts"), import("../src/ui/render/anatomy3d.ts"), import("../src/rig/motion.ts"), import("../src/rig/nerves.ts")]);
+  M = { Rig: rig.Rig, vertexNormals: rig.vertexNormals, armClearance: rig.armClearance, motion, pose, head, VoiceModel: analysis.VoiceModel, BODIES: body.PRESETS, REST_ARTIC: a3d.REST_ARTIC, nerves };
 });
 
 function loadRig(): RigT {
   const b = readFileSync(new URL("../src/rig/body.rig.bin", import.meta.url));
   return new M.Rig(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer);
 }
+
+test("the neck aims at world-space cameras from a moved, turned and scaled figure", () => {
+  const rig = loadRig();
+  const p = pose({ body: { turn: 47, tip: -19, x: 30, y: -21, z: -40 }, spine: { bend: 23, twist: -32 }, neck: { twist: 15, bend: -13 } });
+  const parent = new THREE.Matrix4().compose(
+    new THREE.Vector3(30, 10, -50),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0.3, -0.4, 0.2)),
+    new THREE.Vector3(0.65, 0.65, 0.65),
+  );
+  rig.pose(p);
+  const neck = rig.bone("neck"), head = rig.bone("head");
+  const trunk = rig.W[rig.bones[neck].parent].clone();
+  const target = (x: number, y: number, z: number) =>
+    new THREE.Vector3(x, y, z).applyQuaternion(trunk).add(rig.P[neck]).applyMatrix4(parent);
+  for (const camera of [target(48, 10, 33), target(55, -25, -65), target(80, 54, 35), target(20, 0, 90)]) {
+    const aimed = aimNeck(rig, parent, camera);
+    rig.pose({ ...p, neck: aimed });
+    const forward = new THREE.Vector3(1, 0, 0).applyQuaternion(rig.S[head]).transformDirection(parent);
+    const ray = camera.sub(rig.P[head].clone().applyMatrix4(parent));
+    expect(THREE.MathUtils.radToDeg(forward.angleTo(ray))).toBeLessThan(3);
+  }
+  expect(aimNeck(rig, parent, target(-80, 5, 50)).twist).toBe(RANGE.neck.twist[0]);
+  expect(aimNeck(rig, parent, target(-80, 5, -50)).twist).toBe(RANGE.neck.twist[1]);
+  expect(aimNeck(rig, parent, target(2, 200, 0)).flex).toBe(RANGE.neck.flex[0]);
+  expect(aimNeck(rig, parent, target(2, -200, 0)).flex).toBe(RANGE.neck.flex[1]);
+});
 
 /** the mesh's edges that only one quad has, as vertex pairs */
 function openEdges(rig: RigT): [number, number][] {
@@ -50,6 +104,42 @@ const maxMove = (A: ArrayLike<number>, B: ArrayLike<number>, ids: Iterable<numbe
   for (const i of ids) m = Math.max(m, at(A, i).distanceTo(at(B, i)));
   return m;
 };
+
+/** how far (cm) the deepest forearm or hand vertex is behind the skin of the trunk and thighs nearest it */
+function sunk(rig: RigT, P: Float32Array, N: Float32Array): number {
+  const INF = rig.INF;
+  const bone = (i: number) => {
+    let most = 0, at = 0;
+    for (let j = 0; j < INF; j++) {
+      if (rig.skinWeight[INF * i + j] > most) {
+        most = rig.skinWeight[INF * i + j];
+        at = rig.skinIndex[INF * i + j];
+      }
+    }
+    return rig.bones[at].name;
+  };
+  let deepest = 0;
+  for (const s of ["R", "L"]) {
+    const arm: number[] = [], body: number[] = [];
+    for (let i = 0; i < rig.bodyVertices; i++) {
+      const n = bone(i);
+      if ([`forearm.${s}`, `forearm2.${s}`, `hand.${s}`].includes(n)) arm.push(i);
+      else if (/^(hips|spine|chest|upperchest)/.test(n) || [`pelvis.${s}`, `thigh.${s}`, `thigh2.${s}`, `hipHelper.${s}`, `hipFront.${s}`].includes(n)) body.push(i);
+    }
+    for (const i of arm) {
+      let best = 36, q = -1;
+      for (const b of body) {
+        const d = at(P, i).distanceToSquared(at(P, b));
+        if (d < best) {
+          best = d;
+          q = b;
+        }
+      }
+      if (q >= 0) deepest = Math.max(deepest, -at(P, i).sub(at(P, q)).dot(at(N, q)));
+    }
+  }
+  return deepest;
+}
 
 describe("the body", () => {
   test("its only open edges are the neck's rim", () => {
@@ -77,6 +167,93 @@ describe("the body", () => {
       // seen from the front the hip, knee and ankle are in one vertical line
       const hip = rig.P[rig.bone(`thigh.${s}`)], ankle = rig.P[rig.bone(`foot.${s}`)];
       expect(Math.abs(ankle.z - hip.z)).toBeLessThan(0.05);
+    }
+  });
+
+  test("hanging arms clear the body, held out by what it measures, whichever way `plane` points (at anatomical zero a hand hung 3 cm inside the thigh, and so did one let down from \"arms forward\"); an arm that doesn't hang at the side is left alone (held out regardless, an arm across the chest was carried 20 cm off it)", () => {
+    const rig = loadRig();
+    const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
+    const deep = (p: Pose) => {
+      rig.pose(p);
+      rig.skin(P);
+      M.vertexNormals(rig, P, N);
+      return sunk(rig, P, N);
+    };
+    // anatomical zero itself is left as it is, hands in the thighs
+    expect(deep(neutral())).toBeGreaterThan(2);
+    const clear = M.armClearance(rig);
+    expect(clear).toBeGreaterThan(2);
+    expect(clear).toBeLessThan(20);
+    expect(deep(armsOut(neutral(), clear))).toBeLessThan(0.5);
+    // up to 15 degrees up it hangs at the side whatever its plane (which means nothing at 0)
+    for (const raise of [0, 2, 5, 10, 15]) {
+      for (const plane of [-90, -60, 0, 60, 90, 120, 140]) {
+        expect([raise, plane, deep(armsOut(pose({ bothArms: { raise, plane } }), clear)) < 0.5]).toEqual([raise, plane, true]);
+      }
+    }
+    // an arm already further out is left where it is, and so is one raised, or lifted across the body
+    const out = (a: Pose["arms"]["R"]) => a.raise * Math.cos((a.plane * Math.PI) / 180);
+    for (const [name, p] of Object.entries(PRESETS)) {
+      for (const s of ["R", "L"] as const) {
+        const a = p.arms[s], b = armsOut(p, 8).arms[s];
+        if (a.raise >= 45 || (a.raise >= 20 && Math.abs(a.plane) >= 90) || out(a) >= 8) expect([name, s, b]).toEqual([name, s, a]);
+        else expect([name, s, out(b) >= out(a) - 1e-9 && out(b) <= 8 + 1e-9]).toEqual([name, s, true]);
+      }
+    }
+    expect(out(armsOut(neutral(), 8).arms.R)).toBeCloseTo(8, 6);
+    expect(out(armsOut(pose({ bothArms: { raise: 8, plane: 40 } }), 8).arms.L)).toBeCloseTo(8, 6);
+    const across = pose({ bothArms: { raise: 40, plane: 120, elbow: 90 } });
+    expect(armsOut(across, 8)).toEqual(across);
+  });
+
+  test("the walk and the jog repeat, on the spot, and keep the hands out of the thighs (with the upper arm turned in, the jog's bent elbow carried the hand 4 cm into the thigh at mid swing; without the arms held out, the walk's hand goes 2 cm in)", () => {
+    const rig = loadRig();
+    const P = new Float32Array(3 * rig.n), N = new Float32Array(3 * rig.n);
+    const clear = M.armClearance(rig);
+    const groups = (p: Pose) => [[p.body, RANGE.body], [p.spine, RANGE.spine], [p.neck, RANGE.neck], [p.arms.R, RANGE.arm], [p.arms.L, RANGE.arm], [p.legs.R, RANGE.leg], [p.legs.L, RANGE.leg]] as [Record<string, number>, Record<string, readonly [number, number]>][];
+    for (const style of GAIT_STYLES) {
+      const cycle = 1 / (style === "walk" ? 0.96 : 1.42);
+      let worst = 0;
+      // 4 s: more than a cycle of each
+      for (let f = 0; f < 96; f++) {
+        const { pose: p, phase } = walkFrame(f / 24, style, clear);
+        expect(phase).toBeGreaterThanOrEqual(0);
+        expect(phase).toBeLessThan(1);
+        for (const [angles, ranges] of groups(p)) {
+          for (const joint of Object.keys(ranges)) expect([style, f, joint, Number.isFinite(angles[joint])]).toEqual([style, f, joint, true]);
+        }
+        // on the spot
+        expect(p.body.x).toBe(0);
+        rig.pose(p);
+        rig.skin(P);
+        M.vertexNormals(rig, P, N);
+        worst = Math.max(worst, sunk(rig, P, N));
+      }
+      expect([style, worst < 0.5]).toEqual([style, true]);
+      // a cycle on, the same pose; half a cycle on, the other side's
+      const a = walkFrame(0.15, style, clear).pose, b = walkFrame(0.15 + cycle, style, clear).pose, c = walkFrame(0.15 + cycle / 2, style, clear).pose;
+      for (const [i, [angles, ranges]] of groups(a).entries()) {
+        for (const joint of Object.keys(ranges)) expect(groups(b)[i][0][joint]).toBeCloseTo(angles[joint], 6);
+      }
+      expect(c.legs.L.knee).toBeCloseTo(a.legs.R.knee, 6);
+      expect(c.arms.R.raise).toBeCloseTo(a.arms.L.raise, 6);
+    }
+    expect(walkFrame(0, "jog", clear).speedCmPerSec).toBeGreaterThan(walkFrame(0, "walk", clear).speedCmPerSec);
+    // it is the measured clearance that keeps the walk's hands out
+    let bare = 0;
+    for (let f = 0; f < 24; f++) {
+      rig.pose(walkFrame(f / 24 / 0.96, "walk", 0).pose);
+      rig.skin(P);
+      M.vertexNormals(rig, P, N);
+      bare = Math.max(bare, sunk(rig, P, N));
+    }
+    expect(bare).toBeGreaterThan(1);
+    // and the head stays within 5 degrees of level
+    for (const style of GAIT_STYLES) {
+      for (let f = 0; f < 24; f++) {
+        rig.pose(walkFrame(f / 24, style, clear).pose);
+        expect(Math.abs(new THREE.Vector3(1, 0, 0).applyQuaternion(rig.S[rig.bone("head")]).y)).toBeLessThan(Math.sin((5 * Math.PI) / 180));
+      }
     }
   });
 });
@@ -225,6 +402,26 @@ describe("the head on the body", () => {
     expect(maxMove(base, out, crown)).toBeLessThan(1e-4);
     expect(maxMove(base, out, rig.rim)).toBe(0);
     expect(maxMove(base, out, lipPairs(rig).map(([, l]) => l))).toBeGreaterThan(0.5);
+  });
+
+  test("the words at a worn head's mouth are sized by the head's scale on screen whichever way the body faces (the camera's right was added in the head's frame: faced along the stage's z, it measured next to nothing)", () => {
+    const rig = loadRig(), model = new M.VoiceModel(M.BODIES.male, 48000), head = M.head.wearHead(rig, model);
+    head.resize(900, 900);
+    const camera = new THREE.PerspectiveCamera(30, 1, 5, 5000), frame = model.frame(M.REST_ARTIC);
+    /** px per cm at the lips, 150 cm in front of the face with the body turned this far */
+    const pxPerCm = (turn: number) => {
+      rig.pose(M.pose.pose({ body: { turn } }));
+      head.update(camera, M.REST_ARTIC, null, 0);
+      const g = head.head.headGroup.matrixWorld, mouth = new THREE.Vector3(8, 8, 0).applyMatrix4(g);
+      camera.position.copy(mouth).add(new THREE.Vector3(1, 0, 0).transformDirection(g).multiplyScalar(150));
+      camera.lookAt(mouth);
+      camera.updateMatrixWorld(true);
+      head.update(camera, M.REST_ARTIC, null, 0);
+      return head.head.faceView(model, frame, M.REST_ARTIC, camera).pxPerCm;
+    };
+    const ahead = pxPerCm(0);
+    expect(ahead).toBeGreaterThan(2);
+    for (const turn of [90, -90, 45]) expect(pxPerCm(turn) / ahead).toBeCloseTo(1, 2);
   });
 });
 
@@ -466,5 +663,240 @@ describe("motion from other tools", () => {
     moved.pose(0.5);
     motion.pose(0.5);
     expect(jointsApart(dst, still, false).cm).toBeLessThan(0.01);
+  });
+});
+
+describe("the muscles", () => {
+  test("a muscle works as the pose shortens it or as the gait loads it, and none works standing (their rest lengths were the A pose's: standing, the pectorals read a third contracted, and lit)", () => {
+    const rig = loadRig(), ms = new MuscleSystem(rig), skinned = new Float32Array(3 * rig.n);
+    expect(ms.muscles.length).toBe(30);
+    rig.pose(neutral());
+    ms.update(0);
+    for (const m of ms.muscles) expect([m.name, m.activation < 0.02]).toEqual([m.name, true]);
+    rig.pose(PRESETS["flex biceps"]);
+    ms.update(0);
+    expect(ms.byName.get("biceps.R")!.activation).toBeGreaterThan(0.5);
+    expect(ms.byName.get("biceps.L")!.activation).toBeGreaterThan(0.5);
+    expect(ms.byName.get("triceps.R")!.activation).toBeLessThan(0.1);
+    // the calf at push-off, by the gait's load: the pose alone doesn't shorten it
+    const step = walkFrame(0.44 / 0.96, "walk", 5);
+    rig.pose(step.pose);
+    ms.update(0);
+    expect(ms.byName.get("gastrocnemius.R")!.activation).toBeLessThan(0.3);
+    ms.update(0, step.loads);
+    expect(ms.byName.get("gastrocnemius.R")!.activation).toBeGreaterThan(0.6);
+    expect(ms.byName.get("gastrocnemius.L")!.activation).toBeLessThan(0.3);
+    // it comes on in a muscle's time, not at once
+    rig.pose(neutral());
+    ms.update(0);
+    rig.pose(PRESETS["flex biceps"]);
+    ms.update(1 / 60);
+    const soon = ms.byName.get("biceps.R")!.activation;
+    expect(soon).toBeGreaterThan(0.1);
+    expect(soon).toBeLessThan(0.5);
+    // drawing needs no GPU
+    rig.skin(skinned);
+    ms.draw(skinned);
+    ms.dispose();
+  });
+
+  test("every line of every muscle stays under the skin: standing, walking and jogging however hard it works, and in every preset as the pose works it (drawn from the skeleton alone, the pectorals stood 3.8 cm out of the standing body; carried by the skin's bones, blended, a jogging arm's triceps stood 0.8 cm out; carried by the skin to its very end, the biceps stood 1.3 cm out of a bent elbow's crook)", () => {
+    const rig = loadRig(), ms = new MuscleSystem(rig), P = new Float32Array(3 * rig.n);
+    const clear = M.armClearance(rig);
+    const tri = new THREE.Triangle(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), on = new THREE.Vector3();
+    // a ray this way from a point inside the body leaves it once more than it enters it (a
+    // limb pressed into the trunk is inside both); nearly straight down, it can't leave by
+    // the neck's open rim, and only the triangles over or under the muscle can meet it
+    const dx = 0.03, dy = -1, dz = 0.02;
+    /** how far (cm) the muscle's lines come out of the skin at P, at most */
+    const out = (m: (typeof ms.muscles)[number]): number => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < m.spec.fibres + 3; i++) {
+        const line = ms.line(m, i, P);
+        for (let k = 0; k < line.n; k++) pts.push(at(line.a, k));
+      }
+      const box = new THREE.Box3().setFromPoints(pts).expandByScalar(8);
+      const tris: number[] = [];
+      for (let f = 0; f < rig.nq; f++) {
+        const q = rig.quads.subarray(4 * f, 4 * f + 4);
+        const x = P[3 * q[0]], z = P[3 * q[0] + 2];
+        if (x < box.min.x || x > box.max.x || z < box.min.z || z > box.max.z) continue;
+        tris.push(q[0], q[1], q[2], q[0], q[2], q[3]);
+      }
+      let worst = 0;
+      for (const p of pts) {
+        let wind = 0, near = Infinity;
+        for (let t = 0; t < tris.length; t += 3) {
+          tri.set(a.fromArray(P, 3 * tris[t]), b.fromArray(P, 3 * tris[t + 1]), c.fromArray(P, 3 * tris[t + 2]));
+          near = Math.min(near, tri.closestPointToPoint(p, on).distanceTo(p));
+          // Möller and Trumbore's ray and triangle test
+          const e1x = b.x - a.x, e1y = b.y - a.y, e1z = b.z - a.z, e2x = c.x - a.x, e2y = c.y - a.y, e2z = c.z - a.z;
+          const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+          const det = e1x * px + e1y * py + e1z * pz;
+          if (Math.abs(det) < 1e-12) continue;
+          const tx = p.x - a.x, ty = p.y - a.y, tz = p.z - a.z, u = (tx * px + ty * py + tz * pz) / det;
+          if (u < 0 || u > 1) continue;
+          const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, v = (dx * qx + dy * qy + dz * qz) / det;
+          if (v < 0 || u + v > 1 || (e2x * qx + e2y * qy + e2z * qz) / det <= 1e-6) continue;
+          // leaving through it: the ray goes the way the triangle faces
+          wind += (e1y * e2z - e1z * e2y) * dx + (e1z * e2x - e1x * e2z) * dy + (e1x * e2y - e1y * e2x) * dz > 0 ? 1 : -1;
+        }
+        if (wind < 1) worst = Math.max(worst, near);
+      }
+      return worst;
+    };
+    const check = (name: string, p: Pose, work: number | null, limit: number) => {
+      rig.pose(p);
+      rig.skin(P);
+      ms.update(0);
+      for (const m of ms.muscles) {
+        if (work !== null) m.activation = work;
+        expect([name, m.name, out(m) < limit]).toEqual([name, m.name, true]);
+      }
+    };
+    // standing and through each gait, every muscle fully worked (its thickest): about 0.2 cm
+    // at most, sampled finely
+    check("standing", armsOut(neutral(), clear), 1, 0.3);
+    for (const style of GAIT_STYLES) {
+      for (let f = 0; f < 6; f++) check(`${style} ${f}`, walkFrame(f / 6 / (style === "walk" ? 0.96 : 1.42), style, clear).pose, 1, 0.3);
+    }
+    // the presets: joints at their limits, limbs folded on themselves
+    for (const [name, p] of Object.entries(PRESETS)) check(name, p, null, 0.25);
+    ms.dispose();
+  }, 30000);
+});
+
+describe("the nerve x-ray", () => {
+  test("its nerves follow every pose without one pulled across the body (a hanging hand's once bound to the thigh beside it)", () => {
+    const rig = loadRig(), head = M.head.wearHead(rig, new M.VoiceModel(M.BODIES.male, 48000));
+    const nerves = new M.nerves.Nerves(rig, head), camera = new THREE.PerspectiveCamera();
+    // each fibre's gaps between its control points, at the neutral pose it was built in
+    const gaps = nerves.fibres.map((f) => f.p.slice(1).map((p, i) => p.distanceTo(f.p[i])));
+    const pulled: string[] = [];
+    for (const [name, pose] of Object.entries(M.pose.PRESETS)) {
+      rig.pose(pose);
+      head.update(camera, M.REST_ARTIC, null, 0);
+      nerves.pose();
+      nerves.fibres.forEach((f, i) => {
+        f.p.forEach((p, j) => {
+          if (![p.x, p.y, p.z].every(Number.isFinite)) pulled.push(`${name}: fibre ${i} point ${j} isn't finite`);
+          const was = gaps[i][j - 1], now = j ? p.distanceTo(f.p[j - 1]) : 0;
+          if (j && now > Math.max(2.5 * was, was + 6)) pulled.push(`${name}: fibre ${i} (kind ${f.kind}) gap ${j}: ${was.toFixed(1)} → ${now.toFixed(1)} cm at y ${p.y.toFixed(0)}`);
+        });
+      });
+    }
+    expect(pulled).toEqual([]);
+  });
+
+  test("where nerves meet they stay met in every pose, and a twig stays on its nerve as drawn (a plexus once came apart at the armpit by 11 cm, a twig off its curve by 1.5 cm)", () => {
+    const rig = loadRig(), head = M.head.wearHead(rig, new M.VoiceModel(M.BODIES.male, 48000));
+    const nerves = new M.nerves.Nerves(rig, head), camera = new THREE.PerspectiveCamera();
+    // the points that are one place at the neutral pose the nerves were built in
+    const groups = new Map<string, THREE.Vector3[]>();
+    for (const f of nerves.fibres) {
+      for (const p of f.p) {
+        const k = [p.x, p.y, p.z].map((c) => Math.round(c * 100)).join();
+        groups.set(k, [...(groups.get(k) ?? []), p]);
+      }
+    }
+    const joins = [...groups.values()].filter((g) => g.length > 1);
+    expect(joins.length).toBeGreaterThan(100);
+    /** how far a point is off a polyline */
+    const off = (q: THREE.Vector3, line: THREE.Vector3[]) => Math.min(...line.slice(1).map((b, i) => new THREE.Line3(line[i], b).closestPointToPoint(q, true, new THREE.Vector3()).distanceTo(q)));
+    const apart: string[] = [];
+    for (const [name, pose] of Object.entries(M.pose.PRESETS)) {
+      rig.pose(pose);
+      head.update(camera, M.REST_ARTIC, null, 0);
+      nerves.pose();
+      for (const g of joins) {
+        const d = Math.max(...g.map((p) => p.distanceTo(g[0])));
+        if (d > 0.05) apart.push(`${name}: a junction at y ${g[0].y.toFixed(0)} came ${d.toFixed(2)} cm apart`);
+      }
+      // against the line its nerve is drawn along (a curve through its points, not the straight line between them)
+      for (const f of nerves.fibres) {
+        if (!f.twig?.first) continue;
+        const d = off(f.p[0], M.nerves.drawnLine(f.twig.of));
+        if (d > 0.01) apart.push(`${name}: a twig ${d.toFixed(2)} cm off its nerve as drawn`);
+      }
+    }
+    expect(apart).toEqual([]);
+  });
+
+  test("the x-ray's depth colours don't jump as the camera comes in (the range once switched from the body's to the head's at 150 cm)", () => {
+    const rig = loadRig(), head = M.head.wearHead(rig, new M.VoiceModel(M.BODIES.male, 48000));
+    const view = new M.nerves.NerveView(new M.nerves.Nerves(rig, head)), camera = new THREE.PerspectiveCamera(30, 1, 5, 5000);
+    const U = view.mat.uniforms, target = new THREE.Vector3(1, 12, 0).applyMatrix4(head.mount.matrix);
+    // straight in at the face, 1 cm at a time, from the whole body to close up
+    let last: [number, number] | null = null, worst = 0;
+    for (let d = 400; d >= 40; d--) {
+      camera.position.copy(target).add(new THREE.Vector3(d, 0.1 * d, 0.45 * d).normalize().multiplyScalar(d));
+      camera.lookAt(target);
+      camera.updateMatrixWorld(true);
+      view.update(camera, M.REST_ARTIC, null, 0, 900);
+      const now: [number, number] = [U.uNear.value, U.uFar.value];
+      // how far the range's ends move against its width: a sudden shift recolours everything
+      if (last) worst = Math.max(worst, ...now.map((v, i) => Math.abs(v - last![i]) / (now[1] - now[0])));
+      else {
+        // far off, the body's range: the hips ± 30 cm
+        const hips = -rig.P[0].clone().applyMatrix4(camera.matrixWorldInverse).z;
+        expect((now[0] + now[1]) / 2).toBeCloseTo(hips, 3);
+        expect(now[1] - now[0]).toBeCloseTo(60, 3);
+      }
+      last = now;
+    }
+    expect(worst).toBeLessThan(0.05);
+    // close up, the head's: ± 14 cm
+    expect(last![1] - last![0]).toBeCloseTo(28, 3);
+  });
+
+  test("the by-function look is calmed from the torso view in, not only at the head (its arms and cord washed out white there)", () => {
+    const rig = loadRig(), head = M.head.wearHead(rig, new M.VoiceModel(M.BODIES.male, 48000));
+    const view = new M.nerves.NerveView(new M.nerves.Nerves(rig, head)), camera = new THREE.PerspectiveCamera(30, 1, 5, 5000);
+    const target = new THREE.Vector3(1, 12, 0).applyMatrix4(head.mount.matrix);
+    /** how calmed it is with the head at this many px per cm on a 900 px canvas */
+    const close = (look: "function" | "xray", pxPerCm: number) => {
+      view.look = look;
+      const d = 900 / (2 * pxPerCm * Math.tan((15 * Math.PI) / 180));
+      camera.position.copy(target).add(new THREE.Vector3(1, 0.1, 0.45).normalize().multiplyScalar(d));
+      camera.lookAt(target);
+      camera.updateMatrixWorld(true);
+      view.update(camera, M.REST_ARTIC, null, 0, 900);
+      // what the look is drawn with follows it
+      expect(view.mat.uniforms.uBright.value).toBeCloseTo(1 - 0.35 * view.close, 6);
+      return view.close;
+    };
+    // the playground's body, torso and head views on a 900 px canvas: about 3.5, 8.6 and 16
+    expect(close("function", 3.5)).toBe(0);
+    expect(close("function", 8.6)).toBeGreaterThan(0.5);
+    expect(close("function", 16)).toBe(1);
+    // the x-ray by depth wasn't washed out there: as it was
+    expect(close("xray", 8.6)).toBeLessThan(0.01);
+  });
+
+  test("its nerves are in the rig's own frame, wherever the rig's parent puts it (the head's were once moved by it twice)", () => {
+    const rig = loadRig(), head = M.head.wearHead(rig, new M.VoiceModel(M.BODIES.male, 48000));
+    const nerves = new M.nerves.Nerves(rig, head), view = new M.nerves.NerveView(nerves), camera = new THREE.PerspectiveCamera();
+    camera.position.set(300, 40, 175);
+    /** the nerves' points in the rig's frame, and where the clearing behind the right eye is in the world */
+    const posed = () => {
+      rig.pose(M.pose.PRESETS.run);
+      view.update(camera, M.REST_ARTIC, null, 1 / 60, 900);
+      view.pose();
+      const eye = (view.mat.uniforms.uClear.value as THREE.Vector4[])[0];
+      return { points: nerves.fibres.flatMap((f) => f.p.map((p) => p.clone())), eye: new THREE.Vector3(eye.x, eye.y, eye.z), radius: eye.w };
+    };
+    const alone = posed();
+    // the same rig put 30 cm along by a parent of the nerves' mesh and the head's mount
+    const parent = new THREE.Group();
+    parent.position.set(30, 0, -12);
+    parent.scale.setScalar(0.65);
+    parent.add(view.mesh, head.mount);
+    // (its world matrix not brought up to date first: update does that)
+    const moved = posed();
+    expect(Math.max(...alone.points.map((p, i) => p.distanceTo(moved.points[i])))).toBeLessThan(1e-4);
+    expect(moved.eye.distanceTo(parent.localToWorld(alone.eye))).toBeLessThan(1e-4);
+    expect(moved.radius).toBeCloseTo(0.65 * alone.radius, 6);
+    expect(alone.points.every((p) => [p.x, p.y, p.z].every(Number.isFinite))).toBe(true);
+    expect((view.mesh.geometry as THREE.InstancedBufferGeometry).instanceCount).toBeGreaterThan(10000);
   });
 });
